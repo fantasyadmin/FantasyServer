@@ -34,7 +34,8 @@ namespace WebAPI.Controllers
                     return Request.CreateResponse(HttpStatusCode.BadRequest, "Not enough confirmed players for " + k.Value + " teams (at least 2 per team)");
 
                 var scores = db.Player.Where(p => ids.Contains(p.user_id)).Select(p => new { p.user_id, p.player_score }).ToList();
-                var players = ids.Select(id => new SplitPlayer { Id = id, Score = (double)scores.First(s => s.user_id == id).player_score }).ToList();
+                var keepers = new HashSet<int>(GameStore.PositionsForLeague(db, m.league_id).Where(kv => GameStore.SplitPositions(kv.Value.preferred_positions).Contains("GK")).Select(kv => kv.Key));
+                var players = ids.Select(id => new SplitPlayer { Id = id, Score = (double)scores.First(s => s.user_id == id).player_score, Keeper = keepers.Contains(id) }).ToList();
 
                 int seed = (int?)body["seed"] ?? new Random().Next();
                 var teams = TeamSplitter.Split(players, k.Value, seed, mode == "balanced");

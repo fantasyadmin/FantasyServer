@@ -7,7 +7,7 @@ using ClassLibrary2;
 namespace WebAPI.Helpers
 {
     /// <summary>One player as the splitter sees them.</summary>
-    public class SplitPlayer { public int Id; public double Score; }
+    public class SplitPlayer { public int Id; public double Score; public bool Keeper; }
 
     /// <summary>
     /// Splits confirmed players into k teams. "balanced" keeps team sizes within 1 of each other and the sums of
@@ -28,7 +28,18 @@ namespace WebAPI.Helpers
             }
 
             int n = shuffled.Count, baseSize = n / k, extra = n % k;
-            foreach (var p in shuffled.OrderByDescending(x => x.Score))
+            // Goalkeepers first: at most one per team, so every team can have somebody in goal. They are locked in place
+            // (only swapped with another keeper) so the swaps below cannot undo this.
+            var locked = new HashSet<int>();
+            foreach (var p in shuffled.Where(x => x.Keeper).OrderByDescending(x => x.Score).Take(k))
+            {
+                int extraUsed = teams.Count(t => t.Count > baseSize);
+                var pick = teams.Where(t => !t.Any(x => locked.Contains(x.Id)) && (t.Count < baseSize || (t.Count == baseSize && extraUsed < extra)))
+                                .OrderBy(t => t.Sum(x => x.Score)).ThenBy(t => t.Count).FirstOrDefault();
+                if (pick == null) continue;
+                pick.Add(p); locked.Add(p.Id);
+            }
+            foreach (var p in shuffled.Where(x => !locked.Contains(x.Id)).OrderByDescending(x => x.Score))
             {
                 int extraUsed = teams.Count(t => t.Count > baseSize);
                 var pick = teams.Where(t => t.Count < baseSize || (t.Count == baseSize && extraUsed < extra))
@@ -46,6 +57,7 @@ namespace WebAPI.Helpers
                         for (int x = 0; x < teams[a].Count; x++)
                             for (int y = 0; y < teams[b].Count; y++)
                             {
+                                if (locked.Contains(teams[a][x].Id) != locked.Contains(teams[b][y].Id)) continue;
                                 Swap(teams, a, x, b, y);
                                 double s = Spread(teams);
                                 Swap(teams, a, x, b, y);

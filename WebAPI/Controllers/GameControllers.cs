@@ -109,6 +109,7 @@ namespace WebAPI.Controllers
             if (k < 2 || split == null) whyNot = "no_teams";
             else if (!published) whyNot = "not_published";
             else if (active != null) whyNot = "game_in_progress";
+            else if (games.Count > 0 && games.OrderBy(g => g.game_no).Last().status == "submitted") whyNot = "submitted";
             else if (myTeam == null) whyNot = "not_scorekeeper";
             else if (k == 2 && myTeam != 0) whyNot = "not_turn";
             else if (k >= 3 && myTeam == 0) whyNot = "not_turn";
@@ -310,7 +311,7 @@ namespace WebAPI.Controllers
                 {
                     if (!AttendanceStore.ConfirmedIds(db, m.match_id).Contains(userId.Value)) return Bad("The scorekeeper must be coming to the match");
                 }
-                else if (!teams.ContainsKey(userId.Value) || teams[userId.Value] != teamNo.Value) return Bad("The player is not in this team");
+                else if (!teams.ContainsKey(userId.Value) || teams[userId.Value] != teamNo.Value) return Bad("The player does not belong to this team");
 
                 using (var tx = db.Database.BeginTransaction())
                 {
@@ -435,7 +436,7 @@ namespace WebAPI.Controllers
                 if (teamNo == null || (teamNo != g.team_a && teamNo != g.team_b)) return Bad("The team is not playing in this game");
                 if (userId == null) return Bad("user_id is required");
                 var teams = UserTeams(g.match_id);
-                if (!teams.ContainsKey(userId.Value) || teams[userId.Value] != teamNo.Value) return Bad("The player is not in this team");
+                if (!teams.ContainsKey(userId.Value) || teams[userId.Value] != teamNo.Value) return Bad("The player does not belong to this team");
                 if (type == "goal" && assist != null)
                 {
                     if (assist == userId) return Bad("A player can't assist their own goal");

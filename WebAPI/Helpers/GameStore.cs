@@ -40,7 +40,12 @@ namespace WebAPI.Helpers
                 db.Database.ExecuteSqlCommand(@"
 IF COL_LENGTH('dbo.Player','preferred_positions') IS NULL ALTER TABLE dbo.Player ADD preferred_positions varchar(20) NULL;
 IF COL_LENGTH('dbo.Player','main_position') IS NULL ALTER TABLE dbo.Player ADD main_position varchar(3) NULL;
-IF COL_LENGTH('dbo.Player','onboarded_at') IS NULL ALTER TABLE dbo.Player ADD onboarded_at datetime2 NULL;
+IF COL_LENGTH('dbo.Player','onboarded_at') IS NULL
+BEGIN
+  ALTER TABLE dbo.Player ADD onboarded_at datetime2 NULL;
+  -- everyone who already plays counts as onboarded; only people who join from now on see the tour
+  EXEC('update dbo.Player set onboarded_at=sysutcdatetime()');
+END
 IF COL_LENGTH('dbo.Player','onboarding_step') IS NULL ALTER TABLE dbo.Player ADD onboarding_step tinyint NOT NULL CONSTRAINT DF_Player_onboarding_step DEFAULT 0;
 IF COL_LENGTH('dbo.League','default_game_minutes') IS NULL ALTER TABLE dbo.League ADD default_game_minutes int NOT NULL CONSTRAINT DF_League_default_game_minutes DEFAULT 20;
 IF COL_LENGTH('dbo.Match','duration_min') IS NULL ALTER TABLE dbo.Match ADD duration_min int NULL;");

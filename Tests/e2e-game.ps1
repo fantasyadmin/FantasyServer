@@ -22,6 +22,7 @@ $me=(Api 'Me' @{} $mgr.token) | % { J $_ }
 Check 'Profile returns the positions' (@($me.positions).Count -eq 2 -and $me.main_position -eq 'DEF') ($me.positions -join ',')
 Check 'Profile lists positions of league members' (@($me.usres_in_league | ? { $_.user_id -eq $mgr.user_id })[0].main_position -eq 'DEF')
 $r=Api 'Onboarding' @{step=9} $mgr.token; Check 'Onboarding bad step -> 400' ($r.Status -eq 400)
+Sql "update Player set onboarded_at=null where user_id=$($mgr.user_id)" | Out-Null
 $r=Api 'Onboarding' @{step=2} $mgr.token; Check 'Onboarding step saved' ($r.Status -eq 200 -and (J $r).onboarding_step -eq 2 -and (J $r).onboarded -eq $false)
 $r=Api 'Onboarding' @{done=$true} $mgr.token; Check 'Onboarding finished' ((J $r).onboarded -eq $true)
 Sql "update Player set preferred_positions=null, main_position=null, onboarding_step=0, onboarded_at=null where user_id=$($mgr.user_id)" | Out-Null
@@ -36,14 +37,18 @@ $ids=(Sql "select string_agg(cast(user_id as varchar),',') from Listed_in where 
 foreach($u in $ids){ Sql "merge Match_attendance t using (select $mid m,$u u) s on t.match_id=s.m and t.user_id=s.u when matched then update set status='yes',updated_at=sysutcdatetime() when not matched then insert(match_id,user_id,status,updated_at) values($mid,$u,'yes',sysutcdatetime());" | Out-Null }
 $st=Api 'GameState' @{match_id=$mid} $mgr.token
 Check 'GameState before any split: no teams, cannot start' ($st.Status -eq 200 -and (J $st).phase -eq 'none' -and (J $st).can_start -eq $false -and (J $st).why_not -eq 'no_teams') $st.Body
+$gks=@($ids | Select -First 3)
+Sql "update Player set preferred_positions='GK', main_position='GK' where user_id in ($($gks -join ','))" | Out-Null
 $sp=Api 'SplitTeams' @{match_id=$mid;team_count=3;mode='balanced'} $mgr.token
 $teams=@((J $sp).split.teams)
 $pub=Api 'SaveSplit' @{match_id=$mid;publish=$true;teams=@($teams | % { @{team_no=$_.team_no;user_ids=@($_.user_ids)} })} $mgr.token
 Check 'Teams split into 3 and published' ($pub.Status -eq 200 -and (J $pub).split.published) "$($pub.Status) $($pub.Body)"
 $TM=@{}; foreach($tt in (J $pub).split.teams){ $TM[[int]$tt.team_no]=@($tt.user_ids) }
+Check 'Smart split: every team gets exactly one goalkeeper' ((@(1,2,3 | % { @($TM[$_] | ? { $_ -in $gks }).Count }) -join ',') -eq '1,1,1') (@(1,2,3 | % { @($TM[$_] | ? { $_ -in $gks }).Count }) -join ',')
 
-$boaz=LoginId $TM[1][0]
-$r=Api 'Scorekeepers' @{match_id=$mid;team_no=1;user_id=$TM[1][0]} $boaz.token; Check 'Player cannot choose scorekeepers -> 403' ($r.Status -eq 403) "$($r.Status)"
+$plain=@($TM[1] | ? { $_ -ne $mgr.user_id })[0]
+$boaz=LoginId $plain
+$r=Api 'Scorekeepers' @{match_id=$mid;team_no=1;user_id=$plain} $boaz.token; Check 'Player cannot choose scorekeepers -> 403' ($r.Status -eq 403) "$($r.Status)"
 $r=Api 'Scorekeepers' @{match_id=$mid;team_no=1;user_id=$TM[2][0]} $mgr.token; Check 'Scorekeeper must belong to the team -> 400' ($r.Status -eq 400) "$($r.Status)"
 $r=Api 'Scorekeepers' @{match_id=$mid;team_no=0;user_id=$TM[1][0]} $mgr.token; Check 'Evening scorekeeper not allowed with 3 teams -> 400' ($r.Status -eq 400)
 $r=Api 'Scorekeepers' @{match_id=$mid;auto=$true} $mgr.token; $sk=@((J $r).scorekeepers)
@@ -146,5 +151,6 @@ $r=Api 'GameStart' @{match_id=$mid;team_a=1;team_b=2;duration_min=10} $eve; Chec
 Api 'GameControl' @{game_id=(J $r).game.game_id;action='finish'} $eve | Out-Null
 
 # ---------- cleanup ----------
+Sql "update Player set preferred_positions=null, main_position=null where user_id in ($($gks -join ','))" | Out-Null
 Sql "delete from Game_event where game_id in (select game_id from Game where match_id=$mid); delete from Game where match_id=$mid; delete from Match_scorekeeper where match_id=$mid; delete from Match_team where match_id=$mid; delete from Match_split where match_id=$mid; delete from Match_attendance where match_id=$mid; delete from Active_in where match_id=$mid; delete from Match where match_id=$mid" | Out-Null
 "`nRESULT: $script:pass passed, $script:fail failed"
