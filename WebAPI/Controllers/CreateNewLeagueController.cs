@@ -1,85 +1,74 @@
-﻿using System;
-using System.Collections.Generic;
+using System;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Formatting;
-using System.Web.Http;
 using ClassLibrary2;
-using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using NLog;
 
 namespace WebAPI.Controllers
 {
-    public class CreateNewLeagueController : ApiController
+    public class CreateNewLeagueController : BaseApiController
     {
-        private static Logger logger = LogManager.GetCurrentClassLogger();
-
-        bgroup89_prod_Entities db = new bgroup89_prod_Entities();
-
-
-        // POST: api/CreateNewLeague
-        //send user_id, league_name, league_picture, league_rules, invite_url. return (Ok, Not Found, Bad Request)
+        // POST: api/CreateNewLeague  (body: user_id, league_name, league_picture, league_rules, invite_url)
+        // The league is saved BEFORE the membership row is created (the old code used league_id = 0 at that point).
         public HttpResponseMessage Post(JObject leagueData)
         {
-            logger.Trace("POST - CreateNewLeagueController");
-            League league = JsonConvert.DeserializeObject<League>(leagueData.ToString());
-            Player player = JsonConvert.DeserializeObject<Player>(leagueData.ToString());
-
             try
             {
+                int? userId = Int(leagueData, "user_id");
+                string name = (string)leagueData["league_name"];
+                if (userId == null || string.IsNullOrWhiteSpace(name))
+                    return Request.CreateResponse(HttpStatusCode.BadRequest, "user_id and league_name are required");
 
-                Player p1 = db.Player.Where(p => p.user_id == player.user_id).FirstOrDefault();
-                p1.league_manager = true;
-                logger.Trace("POST - DB connection by - " + player.user_id + " returned - " + p1.user_id);
+                if (!IsSelf(userId))
+                    return Forbidden();
 
+                Player p1 = db.Player.FirstOrDefault(p => p.user_id == userId.Value);
+                if (p1 == null)
+                    return Request.CreateResponse(HttpStatusCode.NotFound, "Player not found");
 
-                League l = new League()
+                using (var tx = db.Database.BeginTransaction())
                 {
-                    league_name = league.league_name,
-                    league_picture = league.league_picture,
-                    league_rules = league.league_rules,
-                    invite_url = league.invite_url
-                };
-                //Player p1 = db.Player.Where(p => p.user_id == player.user_id).Where(l => l.Listed_in)
+                    try
+                    {
+                        p1.league_manager = true;
 
-                db.Player.Append(p1);
-                db.SaveChanges();
-                db.League.Add(l);
-                //db.SaveChanges();
+                        League l = new League
+                        {
+                            league_name = name,
+                            league_picture = (string)leagueData["league_picture"],
+                            league_rules = (string)leagueData["league_rules"],
+                            invite_url = (string)leagueData["invite_url"] ?? ""
+                        };
+                        db.League.Add(l);
+                        db.SaveChanges();
 
-                Listed_in ls = new Listed_in()
-                {
-                    user_id = p1.user_id,
-                    registration_date = DateTime.Now,
-                    league_id = l.league_id,
-                    nickname = p1.nickname
-                }; //db.Listed_in.Where(r => r.user_id == p1.user_id).FirstOrDefault();
+                        db.Listed_in.Add(new Listed_in
+                        {
+                            user_id = p1.user_id,
+                            registration_date = DateTime.Now,
+                            league_id = l.league_id,
+                            nickname = p1.nickname,
+                            is_manager = true
+                        });
+                        db.SaveChanges();
+                        tx.Commit();
 
-
-                db.Listed_in.Add(ls);
-                db.SaveChanges();
-                logger.Trace("League created in DB for user - " + p1.user_id + " league - " + l.league_id);
-
-                return Request.CreateResponse(HttpStatusCode.OK, new { l.league_id, l.league_name, l.league_picture, l.league_rules,  }, JsonMediaTypeFormatter.DefaultMediaType);
+                        logger.Info("League " + l.league_id + " created by user " + p1.user_id);
+                        return Request.CreateResponse(HttpStatusCode.OK, new { l.league_id, l.league_name, l.league_picture, l.league_rules }, JsonMediaTypeFormatter.DefaultMediaType);
+                    }
+                    catch
+                    {
+                        tx.Rollback();
+                        throw;
+                    }
+                }
             }
             catch (Exception e)
             {
-                logger.Error("Bad Request, could not create league for player: " + player.user_id + " | league: " + league.league_id + "=======> " + e.Message);
-                return Request.CreateResponse(HttpStatusCode.BadRequest, e.Message);
+                return Failed(e);
             }
-        }
-
-
-        // PUT: api/CreateNewLeague/5
-        public void Put(int id, [FromBody] string value)
-        {
-        }
-
-        // DELETE: api/CreateNewLeague/5
-        public void Delete(int id)
-        {
         }
     }
 }

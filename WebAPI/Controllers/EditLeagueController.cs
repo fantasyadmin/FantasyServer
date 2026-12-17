@@ -1,65 +1,37 @@
-﻿using System;
-using System.Collections.Generic;
+using System;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Formatting;
-using System.Web.Http;
 using ClassLibrary2;
-using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using NLog;
 
 namespace WebAPI.Controllers
 {
-    public class EditLeagueController : ApiController
+    public class EditLeagueController : BaseApiController
     {
-        private static Logger logger = LogManager.GetCurrentClassLogger();
-
-        bgroup89_prod_Entities db = new bgroup89_prod_Entities();
-        // GET: api/EditLeague
-        //public IEnumerable<string> Get()
-        //{
-        //    return new string[] { "value1", "value2" };
-        //}
-
-        // GET: api/EditLeague/5
-        public string Get(int id)
-        {
-            return "value";
-        }
-
-        // POST: api/EditLeague
+        // POST: api/EditLeague  (body: league_id + any of league_name, league_picture, invite_url, league_rules)
+        // Empty / missing text fields mean "keep the current value".
         public HttpResponseMessage Post(JObject leagueData)
         {
-            logger.Trace("POST - ManageLeagueController - Add player to league");
-            League league = JsonConvert.DeserializeObject<League>(leagueData.ToString());
-
             try
             {
-                League l1 = db.League.Where(l => l.league_id == league.league_id).FirstOrDefault();
-                logger.Trace("POST - DB connection by - " + league.league_id + " returned - " + l1.league_id);
-
+                int? leagueId = Int(leagueData, "league_id");
+                League l1 = leagueId == null ? null : db.League.FirstOrDefault(l => l.league_id == leagueId.Value);
                 if (l1 == null)
-                {
-                    logger.Error("POST - League " + league.league_id + " does not exist in DB");
                     return Request.CreateResponse(HttpStatusCode.NotFound, "Could not find League");
-                }
 
-                if (league.league_name != "")
-                {
-                    l1.league_name = league.league_name;
-                }
-                if (league.league_picture != "")
-                {
-                    l1.league_picture = league.league_picture;
-                }
-                if (league.invite_url != "")
-                {
-                    l1.invite_url = league.invite_url;
-                }
-                l1.league_rules = league.league_rules;
+                if (!IsManager(l1.league_id))
+                    return Forbidden();
 
+                string name = (string)leagueData["league_name"];
+                string picture = (string)leagueData["league_picture"];
+                string invite = (string)leagueData["invite_url"];
+
+                if (!string.IsNullOrEmpty(name)) l1.league_name = name;
+                if (!string.IsNullOrEmpty(picture)) l1.league_picture = picture;
+                if (!string.IsNullOrEmpty(invite)) l1.invite_url = invite;
+                if (leagueData["league_rules"] != null) l1.league_rules = (string)leagueData["league_rules"];
                 db.SaveChanges();
 
                 return Request.CreateResponse(HttpStatusCode.OK, new
@@ -73,19 +45,8 @@ namespace WebAPI.Controllers
             }
             catch (Exception e)
             {
-                logger.Error($"Bad Request, could update League: {league.league_id} --> {e}");
-                return Request.CreateResponse(HttpStatusCode.BadRequest, e.Message);
+                return Failed(e);
             }
-        }
-
-        // PUT: api/EditLeague/5
-        public void Put(int id, [FromBody] string value)
-        {
-        }
-
-        // DELETE: api/EditLeague/5
-        public void Delete(int id)
-        {
         }
     }
 }

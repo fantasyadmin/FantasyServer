@@ -1,182 +1,117 @@
-﻿using System;
-using System.Collections.Generic;
+using System;
+using System.Web.Http;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
-using System.Web.Http;
-using ClassLibrary2;
-using Newtonsoft.Json;
-using System.Net.Mail;
-using Newtonsoft.Json.Linq;
 using System.Net.Http.Formatting;
-using NLog;
-using System.Web.Helpers;
-using System.Security.Cryptography;
-using System.Text;
+using ClassLibrary2;
+using Newtonsoft.Json.Linq;
+using WebAPI.Helpers;
 
 namespace WebAPI.Controllers
 {
-    public class RegisterController : ApiController
+    [AllowAnonymous]
+    public class RegisterController : BaseApiController
     {
-
-        private static Logger logger = LogManager.GetCurrentClassLogger();
-
-        bgroup89_prod_Entities db = new bgroup89_prod_Entities();
+        private const int MinPasswordLength = 7;
+        private const int MaxNicknameLength = 25; // Player.nickname is nvarchar(25) in the DB
 
         // POST: api/Register
-        //Recieve userName, email, Password, existing league id number
-        public HttpResponseMessage Post(/*JObject confirmationCode, JObject userCodeInput, */JObject userData)
+        // Receives email, password, nickname, confirmation_code and (optionally) league_id to join.
+        // Everything is created in ONE transaction: either the whole user/player/team exists or nothing does.
+        public HttpResponseMessage Post(JObject userData)
         {
             logger.Trace("POST - RegisterController");
 
-            //Converting userData to User
-            User user = JsonConvert.DeserializeObject<User>(userData.ToString());
-
-            Player player = JsonConvert.DeserializeObject<Player>(userData.ToString());
-            
-            League league = JsonConvert.DeserializeObject<League>(userData.ToString());
-
-            Confirm confirm = JsonConvert.DeserializeObject<Confirm>(userData.ToString());
-
             try
             {
-                if (user == null || player == null)
-                {
-                    logger.Error("POST - Empty reference - user: " + user + " | player: " + player);
-                    return Request.CreateResponse(HttpStatusCode.BadRequest, "Fetching user input - Oops... Something Went Wrong!");
-                }
+                string email = ((string)userData["email"] ?? "").Trim();
+                string password = (string)userData["password"];
+                string nickname = (string)userData["nickname"];
+                int? code = (int?)userData["confirmation_code"];
+                int? leagueId = (int?)userData["league_id"];
 
-                Confirm c1 = db.Confirm.Where(c => c.email == user.email && c.confirmation_code == confirm.confirmation_code).FirstOrDefault();
+                if (email.Length == 0 || email.Length > 50 || string.IsNullOrEmpty(password) || string.IsNullOrWhiteSpace(nickname) || code == null)
+                    return Request.CreateResponse(HttpStatusCode.BadRequest, "email, password, nickname and confirmation_code are required");
 
-                if (c1 == null)
+                nickname = nickname.Trim();
+                if (nickname.Length > MaxNicknameLength)
+                    return Request.CreateResponse(HttpStatusCode.BadRequest, "Nickname is limited to " + MaxNicknameLength + " characters");
+
+                if (password.Length < MinPasswordLength)
+                    return Request.CreateResponse(HttpStatusCode.BadRequest, "Password must be at least " + MinPasswordLength + " characters");
+
+                if (LoginThrottle.IsLocked("code:" + email))
+                    return Request.CreateResponse((HttpStatusCode)429, "Too many failed attempts. Try again in 15 minutes.");
+
+                // Codes are single-use, expire after an hour, and 5 wrong tries lock the address for 15 minutes.
+                bool validCode = db.Database.SqlQuery<int>(
+                    "SELECT COUNT(*) FROM Confirm WHERE email = @p0 AND confirmation_code = @p1 AND created_at > DATEADD(HOUR, -1, SYSUTCDATETIME())",
+                    email, code.Value).Single() > 0;
+                if (!validCode)
                 {
-                    logger.Error("Invalid Confirmation Code");
+                    LoginThrottle.Failed("code:" + email);
+                    logger.Info("Invalid confirmation code for " + email);
                     return Request.CreateResponse(HttpStatusCode.NotFound, "Invalid Confirmation Code");
                 }
 
-                User u1 = db.User.Where(a => a.email == user.email).FirstOrDefault();
-                logger.Trace("POST - DB connection by - " + user.email);
-
-                if (u1 != null)
-                {
-                    logger.Error("POST - Occupied Value in - user: " + u1);
+                if (db.User.Any(a => a.email == email))
                     return Request.CreateResponse(HttpStatusCode.BadRequest, "Email already exist");
-                }
 
-                //find the user
-                var sha = SHA256.Create();
-                var asBytes = Encoding.Default.GetBytes(user.password);
-                var hashed = sha.ComputeHash(asBytes);
-                string password = Convert.ToBase64String(hashed);
+                League existing = leagueId == null ? null : db.League.FirstOrDefault(l => l.league_id == leagueId.Value);
 
-                User u = new User() { email = user.email, password = password };
+                // A league number that does not exist used to silently create a new, empty league instead.
+                if (leagueId != null && leagueId.Value != 0 && existing == null)
+                    return Request.CreateResponse(HttpStatusCode.NotFound, "League was not found");
 
-                db.User.Add(u);
-                logger.Trace("User added to DB" + u.email);
-                db.SaveChanges();
-
-                //User u2 = db.User.Where(a => a.email == user.email).FirstOrDefault();
-
-
-                League l1 = db.League.Where(l => l.league_id == league.league_id).FirstOrDefault();
-
-                if (l1 != null)
+                using (var tx = db.Database.BeginTransaction())
                 {
-                    Player p = new Player() { nickname = player.nickname, user_id = u.user_id };
-
-                    db.Player.Add(p);
-                    logger.Trace("Player added to DB" + p.nickname);
-                    db.SaveChanges();
-                    logger.Trace("Changes Saved to DB - SUCCESS!");
-
-                    Listed_in ls = new Listed_in()
+                    try
                     {
-                        league_id = l1.league_id,
-                        user_id = p.user_id,
-                        nickname = p.nickname,
-                        registration_date = DateTime.Now
-                    };
+                        User u = new User { email = email, password = PasswordHasher.Hash(password) };
+                        db.User.Add(u);
+                        db.SaveChanges();
 
-                    db.Listed_in.Add(ls);
-                    db.SaveChanges();
-                    logger.Trace("POST - added player to existing league - " + league.league_id + " added user: - " + u.user_id);
-                    Fantasy_team ft = new Fantasy_team()
+                        Player p = new Player { nickname = nickname, user_id = u.user_id, league_manager = existing == null, player_score = GameEconomy.StartPrice };
+                        db.Player.Add(p);
+
+                        League league = existing;
+                        if (league == null)
+                        {
+                            league = new League { league_name = "", invite_url = "" };
+                            db.League.Add(league);
+                        }
+                        db.SaveChanges();
+
+                        db.Listed_in.Add(new Listed_in
+                        {
+                            league_id = league.league_id,
+                            user_id = p.user_id,
+                            nickname = p.nickname,
+                            registration_date = DateTime.Now,
+                            is_manager = existing == null   // the creator of a new league manages it
+                        });
+                        db.Fantasy_team.Add(new Fantasy_team { user_id = p.user_id, league_id = league.league_id, team_budget = GameEconomy.StartingBudget });
+
+                        // The confirmation code is single-use.
+                        db.Confirm.RemoveRange(db.Confirm.Where(c => c.email == email).ToList());
+                        db.SaveChanges();
+
+                        tx.Commit();
+
+                        return Request.CreateResponse(HttpStatusCode.OK, new { u.user_id, p.nickname, league.league_id, token = JwtToken.Create(u.user_id) }, JsonMediaTypeFormatter.DefaultMediaType);
+                    }
+                    catch
                     {
-                        user_id = p.user_id,
-                        league_id = l1.league_id,
-                        team_budget = 100
-                    };
-                    db.Fantasy_team.Add(ft);
-                    db.SaveChanges();
-                    logger.Trace("POST - added Fantasy-Team to League - " + league.league_id);
-
-                    return Request.CreateResponse(HttpStatusCode.OK, new { u.user_id, p.nickname, l1.league_id }, JsonMediaTypeFormatter.DefaultMediaType);
-
+                        tx.Rollback();
+                        throw;
+                    }
                 }
-                else
-                {
-                    //============================================================================================
-                    Player p = new Player() { nickname = player.nickname, user_id = u.user_id, league_manager=true };
-
-                    db.Player.Add(p);
-                    logger.Trace("Player added to DB" + p.nickname);
-                    db.SaveChanges();
-                    logger.Trace("Changes Saved to DB - SUCCESS!");
-
-                    League l = new League()
-                    {
-                        league_name = "",
-                        invite_url = ""
-                    };
-
-                    db.League.Add(l);
-                    db.SaveChanges();
-                    //logger.Trace("POST - Created new (Generic) League - " + league.league_id);
-
-                    Listed_in ls1 = new Listed_in()
-                    {
-                        league_id = l.league_id,
-                        user_id = p.user_id,
-                        nickname = p.nickname,
-                        registration_date = DateTime.Now
-                    };
-
-                    db.Listed_in.Add(ls1);
-                    db.SaveChanges();
-                    //logger.Trace("POST - added player to existing league - " + league.league_id + " added user: - " + u.user_id);
-
-                    Fantasy_team ft1 = new Fantasy_team()
-                    {
-                        user_id = p.user_id,
-                        league_id = l.league_id,
-                        team_budget = 100
-                    };
-                    db.Fantasy_team.Add(ft1);
-                    db.SaveChanges();
-                    logger.Trace("POST - added Fantasy-Team to League - " + l.league_id);
-
-                    return Request.CreateResponse(HttpStatusCode.OK, new { u.user_id, p.nickname, l.league_id }, JsonMediaTypeFormatter.DefaultMediaType);
-
-                }
-
-
-                //return Request.CreateResponse(HttpStatusCode.OK, u.user_id);
             }
             catch (Exception e)
             {
-                logger.Error("Bad Request, data received = user: "+ user + e);
-                return Request.CreateResponse(HttpStatusCode.BadRequest,"Error" + e);
+                return ServerError(e, "Register failed");
             }
-        }
-
-        // PUT: api/Register/5
-        public void Put(int id, [FromBody] string value)
-        {
-        }
-
-        // DELETE: api/Register/5
-        public void Delete(int id)
-        {
         }
     }
 }

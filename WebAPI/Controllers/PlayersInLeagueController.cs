@@ -12,11 +12,9 @@ using NLog;
 
 namespace WebAPI.Controllers
 {
-    public class PlayersInLeagueController : ApiController
+    public class PlayersInLeagueController : BaseApiController
     {
-        private static Logger logger = LogManager.GetCurrentClassLogger();
 
-        bgroup89_prod_Entities db = new bgroup89_prod_Entities();
         // GET: api/PlayersInLeague
         //public IEnumerable<string> Get()
         //{

@@ -1,110 +1,85 @@
-﻿using System;
-using System.Collections.Generic;
+using System;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Formatting;
-using System.Web.Http;
 using ClassLibrary2;
-using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using NLog;
+using WebAPI.Helpers;
 
 namespace WebAPI.Controllers
 {
-    public class ResetLeagueController : ApiController
+    public class ResetLeagueController : BaseApiController
     {
-        private static Logger logger = LogManager.GetCurrentClassLogger();
-
-        bgroup89_prod_Entities db = new bgroup89_prod_Entities();
-        // GET: api/ResetLeague
-        //public IEnumerable<string> Get()
-        //{
-        //    return new string[] { "value1", "value2" };
-        //}
-
-        // GET: api/ResetLeague/5
-        public string Get(int id)
-        {
-            return "value";
-        }
-
-        // POST: api/ResetLeague
+        // POST: api/ResetLeague  (body: league_id) - new season: clears result forms, player stats and fantasy teams of the league.
+        // Everything is saved once, so a failure can no longer leave the league half reset (it used to save after every row).
         public HttpResponseMessage Post(JObject leagueData)
         {
-            logger.Trace("POST - ResetLeagueController - Add player to league");
-            League league = JsonConvert.DeserializeObject<League>(leagueData.ToString());
-
             try
             {
-                League l1 = db.League.Where(l => l.league_id == league.league_id).FirstOrDefault();
-                logger.Trace("POST - DB connection by - " + league.league_id + " returned - " + l1.league_id);
-
+                int? leagueId = Int(leagueData, "league_id");
+                League l1 = leagueId == null ? null : db.League.FirstOrDefault(l => l.league_id == leagueId.Value);
                 if (l1 == null)
-                {
-                    logger.Error("POST - League " + league.league_id + " does not exist in DB");
                     return Request.CreateResponse(HttpStatusCode.NotFound, "Could not find League");
-                }
 
-                var active_In = db.Active_in.Where(a => a.league_id == l1.league_id).ToList();
+                if (!IsManager(l1.league_id))
+                    return Forbidden();
 
+                int lid = l1.league_id;
 
-                foreach (var item in active_In)
+                WebAPI.Helpers.AttendanceStore.DeleteForMatches(db, "select match_id from dbo.Match where league_id=@p0", lid);
+                db.Active_in.RemoveRange(db.Active_in.Where(a => a.league_id == lid).ToList());
+
+                var memberIds = db.Listed_in.Where(p => p.league_id == lid).Select(p => p.user_id).ToList();
+                foreach (Player p1 in db.Player.Where(p => memberIds.Contains(p.user_id)).ToList())
                 {
-                    Active_in ac1 = item;
-
-                    db.Active_in.Remove(ac1);
-                    db.SaveChanges();
-                }
-
-                var ls1 = db.Listed_in.Where(p => p.league_id == l1.league_id).ToList();
-
-                foreach (var item in ls1)
-                {
-                    Player p1 = db.Player.Where(p => p.user_id == item.user_id).FirstOrDefault();
                     p1.games_played = 0;
-                    p1.player_score = 0;
+                    p1.player_score = GameEconomy.StartPrice;
                     p1.total_assists = 0;
                     p1.total_goals_recieved = 0;
                     p1.total_goals_scored = 0;
                     p1.total_pen_missed = 0;
                     p1.total_wins = 0;
-                    db.SaveChanges();
                 }
 
-                var fantasy_Teams = db.Fantasy_team.Where(f => f.league_id == l1.league_id).ToList();
-                foreach (var item in fantasy_Teams)
+                foreach (Fantasy_team fs1 in db.Fantasy_team.Where(f => f.league_id == lid).ToList())
                 {
-                    Fantasy_team fs1 = db.Fantasy_team.Where(fs => fs.team_id == item.team_id).FirstOrDefault();
                     fs1.player1 = null;
                     fs1.player2 = null;
                     fs1.player3 = null;
                     fs1.player4 = null;
-                    db.SaveChanges();
+                    fs1.team_budget = GameEconomy.StartingBudget;
+                    fs1.team_points = 0;
                 }
 
-                var usres_in_league = db.Listed_in.Join(db.Fantasy_team, f => f.user_id, p => p.user_id, (f, p) => new { Listed_in = f, Fantasy_team = p }).Where(fp => fp.Listed_in.league_id == l1.league_id).GroupBy(g => g.Fantasy_team.user_id).Select(x => new { x.FirstOrDefault().Listed_in.user_id, x.FirstOrDefault().Listed_in.nickname, x.FirstOrDefault().Listed_in.Player.player_score, x.FirstOrDefault().Listed_in.Player.games_played, x.FirstOrDefault().Listed_in.Player.total_assists, x.FirstOrDefault().Listed_in.Player.total_goals_recieved, x.FirstOrDefault().Listed_in.Player.total_goals_scored, x.FirstOrDefault().Listed_in.Player.total_pen_missed, x.FirstOrDefault().Listed_in.Player.total_wins, x.FirstOrDefault().Listed_in.Player.picture, x.FirstOrDefault().Fantasy_team.team_id, x.FirstOrDefault().Fantasy_team.team_points }).ToList();
+                db.SaveChanges();
+                logger.Info("League " + lid + " was reset");
 
-                return Request.CreateResponse(HttpStatusCode.OK, new
-                {
-                    usres_in_league
-                }, JsonMediaTypeFormatter.DefaultMediaType);
+                var usres_in_league = db.Listed_in.Join(db.Fantasy_team, f => f.user_id, p => p.user_id, (f, p) => new { Listed_in = f, Fantasy_team = p })
+                    .Where(fp => fp.Listed_in.league_id == lid)
+                    .GroupBy(g => g.Fantasy_team.user_id)
+                    .Select(x => new
+                    {
+                        x.FirstOrDefault().Listed_in.user_id,
+                        x.FirstOrDefault().Listed_in.nickname,
+                        x.FirstOrDefault().Listed_in.Player.player_score,
+                        x.FirstOrDefault().Listed_in.Player.games_played,
+                        x.FirstOrDefault().Listed_in.Player.total_assists,
+                        x.FirstOrDefault().Listed_in.Player.total_goals_recieved,
+                        x.FirstOrDefault().Listed_in.Player.total_goals_scored,
+                        x.FirstOrDefault().Listed_in.Player.total_pen_missed,
+                        x.FirstOrDefault().Listed_in.Player.total_wins,
+                        x.FirstOrDefault().Listed_in.Player.picture,
+                        x.FirstOrDefault().Fantasy_team.team_id,
+                        x.FirstOrDefault().Fantasy_team.team_points
+                    }).ToList();
+
+                return Request.CreateResponse(HttpStatusCode.OK, new { usres_in_league }, JsonMediaTypeFormatter.DefaultMediaType);
             }
             catch (Exception e)
             {
-                logger.Error($"Bad Request, could Reset League: {league.league_id} --> {e}");
-                return Request.CreateResponse(HttpStatusCode.BadRequest, e.Message);
+                return Failed(e);
             }
-        }
-
-        // PUT: api/ResetLeague/5
-        public void Put(int id, [FromBody]string value)
-        {
-        }
-
-        // DELETE: api/ResetLeague/5
-        public void Delete(int id)
-        {
         }
     }
 }

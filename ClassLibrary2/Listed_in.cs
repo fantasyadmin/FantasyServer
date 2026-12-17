@@ -18,6 +18,7 @@ namespace ClassLibrary2
         public string nickname { get; set; }
         public int league_id { get; set; }
         public System.DateTime registration_date { get; set; }
+        public bool is_manager { get; set; }
     
         public virtual League League { get; set; }
         public virtual Player Player { get; set; }

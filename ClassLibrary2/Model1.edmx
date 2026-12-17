@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <edmx:Edmx Version="3.0" xmlns:edmx="http://schemas.microsoft.com/ado/2009/11/edmx">
   <!-- EF Runtime content -->
   <edmx:Runtime>
@@ -68,6 +68,7 @@
           <Property Name="nickname" Type="nvarchar" MaxLength="25" Nullable="false" />
           <Property Name="league_id" Type="int" Nullable="false" />
           <Property Name="registration_date" Type="datetime" Nullable="false" />
+          <Property Name="is_manager" Type="bit" Nullable="false" />
         </EntityType>
         <EntityType Name="Match">
           <Key>
@@ -339,6 +340,7 @@
           <Property Name="nickname" Type="String" MaxLength="25" FixedLength="false" Unicode="true" Nullable="false" />
           <Property Name="league_id" Type="Int32" Nullable="false" />
           <Property Name="registration_date" Type="DateTime" Nullable="false" Precision="3" />
+          <Property Name="is_manager" Type="Boolean" Nullable="false" />
           <NavigationProperty Name="League" Relationship="Self.FK_Listed_in_League" FromRole="Listed_in" ToRole="League" />
           <NavigationProperty Name="Player" Relationship="Self.FK_Listed_in_Player" FromRole="Listed_in" ToRole="Player" />
         </EntityType>
@@ -618,6 +620,7 @@
                 <ScalarProperty Name="nickname" ColumnName="nickname" />
                 <ScalarProperty Name="league_id" ColumnName="league_id" />
                 <ScalarProperty Name="registration_date" ColumnName="registration_date" />
+                <ScalarProperty Name="is_manager" ColumnName="is_manager" />
               </MappingFragment>
             </EntityTypeMapping>
           </EntitySetMapping>
