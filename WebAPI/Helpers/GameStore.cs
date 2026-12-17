@@ -19,7 +19,7 @@ namespace WebAPI.Helpers
         public int event_id { get; set; } public int game_id { get; set; } public int seq { get; set; } public string type { get; set; }
         public int? team_no { get; set; } public int? user_id { get; set; } public int? assist_user_id { get; set; }
         public int game_second { get; set; } public string client_event_id { get; set; } public bool voided { get; set; }
-        public int created_by { get; set; } public DateTime created_at { get; set; }
+        public int created_by { get; set; } public DateTime created_at { get; set; } public bool after_end { get; set; }
     }
 
     public class SkRow { public int team_no { get; set; } public int user_id { get; set; } }
@@ -78,6 +78,9 @@ CREATE TABLE dbo.Game_event(
   CONSTRAINT UX_Game_event_client UNIQUE(game_id,client_event_id));
 IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='UX_Game_one_active' AND object_id=OBJECT_ID('dbo.Game'))
 CREATE UNIQUE INDEX UX_Game_one_active ON dbo.Game(match_id) WHERE status IN ('live','paused');");
+                // set when an event is added, cancelled or restored after the final whistle, so the manager can see the score was corrected
+                db.Database.ExecuteSqlCommand(@"
+IF COL_LENGTH('dbo.Game_event','after_end') IS NULL ALTER TABLE dbo.Game_event ADD after_end bit NOT NULL CONSTRAINT DF_Game_event_after_end DEFAULT 0;");
                 ready = true;
             }
         }
@@ -146,8 +149,9 @@ CREATE UNIQUE INDEX UX_Game_one_active ON dbo.Game(match_id) WHERE status IN ('l
 
         public static List<EventRow> Events(bgroup89_prod_Entities db, int gameId)
         {
+            EnsureSchema(db);
             return db.Database.SqlQuery<EventRow>(
-                "select event_id, game_id, seq, type, team_no, user_id, assist_user_id, game_second, client_event_id, voided, created_by, created_at from dbo.Game_event where game_id=@p0 order by seq", gameId).ToList();
+                "select event_id, game_id, seq, type, team_no, user_id, assist_user_id, game_second, client_event_id, voided, created_by, created_at, after_end from dbo.Game_event where game_id=@p0 order by seq", gameId).ToList();
         }
 
         /// <summary>Milliseconds of play so far (pauses excluded), measured on the server clock.</summary>

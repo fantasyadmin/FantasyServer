@@ -55,7 +55,8 @@ namespace WebAPI.Controllers
                     {
                         int seq = db.Database.SqlQuery<int>("select isnull(max(seq),0)+1 from dbo.Game_event where game_id=@p0", gameId).First();
                         db.Database.ExecuteSqlCommand(
-                            "insert into dbo.Game_event(game_id,seq,type,team_no,user_id,assist_user_id,game_second,client_event_id,created_by) values(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8)",
+                            "insert into dbo.Game_event(game_id,seq,type,team_no,user_id,assist_user_id,game_second,client_event_id,created_by,after_end) " +
+                            "values(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8, case when @p2<>'finish' and exists(select 1 from dbo.Game where game_id=@p0 and status='finished') then 1 else 0 end)",
                             gameId, seq, type, (object)teamNo ?? DBNull.Value, (object)userId ?? DBNull.Value, (object)assistId ?? DBNull.Value, second, clientId, createdBy);
                     }
                     tx.Commit();
@@ -147,8 +148,10 @@ namespace WebAPI.Controllers
                     events = ev.Select(e => new
                     {
                         e.event_id, e.seq, e.type, e.team_no, e.user_id, nickname = nameOf(e.user_id), e.assist_user_id, assist_nickname = nameOf(e.assist_user_id),
-                        e.game_second, e.voided, e.client_event_id
-                    }).ToList()
+                        e.game_second, e.voided, e.client_event_id, e.after_end
+                    }).ToList(),
+                    // goals added, cancelled or restored after the final whistle (corrections are allowed until the results are sent)
+                    changed_after_end = ev.Count(e => e.after_end)
                 };
             }
 
@@ -193,7 +196,6 @@ namespace WebAPI.Controllers
                 if (body == null) return Bad("The request data is invalid");
                 int? me = CurrentUserId; if (me == null) return Forbidden();
                 GameStore.EnsureSchema(db);
-                if (body == null) return Bad("The request data is invalid");
                 var rawList = body["positions"] as JArray ?? new JArray();
                 if (rawList.Count > 3) return Bad("Choose up to 3 positions");
                 var list = rawList.Select(x => ((string)x ?? "").Trim().ToUpperInvariant()).Distinct().ToList();
@@ -439,7 +441,9 @@ namespace WebAPI.Controllers
                     var e0 = GameStore.Events(db, g.game_id).FirstOrDefault(x => x.event_id == eventId);
                     if (e0 == null) return Request.CreateResponse(HttpStatusCode.NotFound, "Event was not found");
                     if (!(e0.type == "goal" || e0.type == "own_goal" || e0.type == "pen_missed")) return Bad("This event can't be cancelled");
-                    db.Database.ExecuteSqlCommand("update dbo.Game_event set voided=@p0 where event_id=@p1", v, eventId);
+                    db.Database.ExecuteSqlCommand(
+                        "update dbo.Game_event set after_end = case when voided<>@p0 and @p2='finished' then 1 else after_end end, voided=@p0 where event_id=@p1",
+                        v, eventId, g.status);
                     return Json(BuildState(m, me.Value));
                 }
 

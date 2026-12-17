@@ -84,10 +84,50 @@ namespace WebAPI.Helpers
             }
         }
 
+        // .NET Framework computes PBKDF2 in managed code (~400 ms for 100,000 rounds), which made every
+        // login slow and piled up when many players signed in together. Windows' own CNG implementation
+        // gives byte-for-byte the same result about 10x faster, so the strength stays the same.
+        private static bool nativeFailed;
+
         private static byte[] Derive(string password, byte[] salt, int iterations)
         {
+            if (!nativeFailed)
+            {
+                try { return NativePbkdf2.Sha256(Encoding.UTF8.GetBytes(password), salt, iterations, HashSize); }
+                catch (Exception) { nativeFailed = true; }   // not on Windows / CNG missing: fall back below
+            }
             using (var kdf = new Rfc2898DeriveBytes(password, salt, iterations, HashAlgorithmName.SHA256))
                 return kdf.GetBytes(HashSize);
+        }
+
+        private static class NativePbkdf2
+        {
+            private const int BCRYPT_ALG_HANDLE_HMAC_FLAG = 0x8;
+
+            [System.Runtime.InteropServices.DllImport("bcrypt.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+            private static extern int BCryptOpenAlgorithmProvider(out IntPtr phAlgorithm, string pszAlgId, string pszImplementation, int dwFlags);
+
+            [System.Runtime.InteropServices.DllImport("bcrypt.dll")]
+            private static extern int BCryptCloseAlgorithmProvider(IntPtr hAlgorithm, int dwFlags);
+
+            [System.Runtime.InteropServices.DllImport("bcrypt.dll")]
+            private static extern int BCryptDeriveKeyPBKDF2(IntPtr hPrf, byte[] pbPassword, int cbPassword, byte[] pbSalt, int cbSalt,
+                ulong cIterations, byte[] pbDerivedKey, int cbDerivedKey, int dwFlags);
+
+            public static byte[] Sha256(byte[] password, byte[] salt, int iterations, int size)
+            {
+                IntPtr alg;
+                int status = BCryptOpenAlgorithmProvider(out alg, "SHA256", null, BCRYPT_ALG_HANDLE_HMAC_FLAG);
+                if (status != 0) throw new CryptographicException(status);
+                try
+                {
+                    var key = new byte[size];
+                    status = BCryptDeriveKeyPBKDF2(alg, password, password.Length, salt, salt.Length, (ulong)iterations, key, size, 0);
+                    if (status != 0) throw new CryptographicException(status);
+                    return key;
+                }
+                finally { BCryptCloseAlgorithmProvider(alg, 0); }
+            }
         }
 
         private static bool ConstantTimeEquals(byte[] a, byte[] b)

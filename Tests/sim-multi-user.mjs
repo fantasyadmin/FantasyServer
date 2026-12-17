@@ -225,8 +225,13 @@ note('triple finish statuses', fin2.map((r) => r.status).join(','));
 ok('triple finish: no 5xx', fin2.every((r) => r.status < 500));
 const finEvents = (await api('GameState', { match_id: MID }, skTok[3])).json.game.events.filter((e) => e.type === 'finish').length;
 ok('finish event recorded once', finEvents === 1, `${finEvents}`);
-const late = await api('GameEvent', { ...evs[1], client_event_id: randomUUID() }, skTok[3]);
-note('event after finish', `${late.status} ${late.text.slice(0, 60)} (client allows corrections after finish until submit)`);
+const lateId = randomUUID().slice(0, 36);
+const late = await api('GameEvent', { ...evs[1], client_event_id: lateId }, skTok[3]);
+ok('correction after finish accepted', late.status === 200, `${late.status} ${late.text.slice(0, 60)}`);
+const lateGame = late.json?.game;
+const lateEv = lateGame?.events?.find((e) => e.client_event_id === lateId);
+ok('correction after finish is flagged', lateEv?.after_end === true && lateGame.changed_after_end === 1, `after_end=${lateEv?.after_end} count=${lateGame?.changed_after_end}`);
+ok('events before the whistle are not flagged', lateGame?.events?.filter((e) => e.after_end).length === 1);
 const pAfter = await api('GameControl', { game_id: GID, action: 'pause' }, skTok[3]);
 ok('pause after finish rejected (4xx)', pAfter.status >= 400 && pAfter.status < 500, `${pAfter.status}`);
 
