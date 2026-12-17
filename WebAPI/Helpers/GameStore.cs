@@ -82,6 +82,19 @@ CREATE UNIQUE INDEX UX_Game_one_active ON dbo.Game(match_id) WHERE status IN ('l
             }
         }
 
+        /// <summary>Serialises writers on one resource (a game, a match) for the rest of the current transaction. Must run inside a transaction.</summary>
+        public static void Lock(bgroup89_prod_Entities db, string resource)
+        {
+            db.Database.ExecuteSqlCommand("declare @r int; exec @r = sp_getapplock @Resource=@p0, @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=15000; if @r < 0 raiserror('Could not get the lock', 16, 1);", resource);
+        }
+
+        public static bool IsDeadlock(Exception e)
+        {
+            for (Exception x = e; x != null; x = x.InnerException)
+            { var s = x as System.Data.SqlClient.SqlException; if (s != null && s.Number == 1205) return true; }
+            return false;
+        }
+
         public static DateTime Now(bgroup89_prod_Entities db)
         {
             return db.Database.SqlQuery<DateTime>("select sysutcdatetime()").First();

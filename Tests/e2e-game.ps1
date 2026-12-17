@@ -134,7 +134,7 @@ $gk=$gkA; $ai=Sql "select concat(goals_recieved,'/',wins) from Active_in where m
 $p3=$TM[3][1]; $ai=Sql "select concat(goals_scored,'/',wins) from Active_in where match_id=$mid and user_id=$p3"; Check 'Team 3 scorer: 2 goals and a win' ($ai -eq '2/1') $ai
 Check 'Games are marked as sent' ([int](Sql "select count(*) from Game where match_id=$mid and status='submitted'") -eq 2)
 $r=Api 'GameEvent' @{game_id=$gid;client_event_id=(&$cid);type='goal';team_no=1;user_id=$TM[1][1]} $tok[3]; Check 'No changes after sending for approval -> 400' ($r.Status -eq 400)
-$r=Api 'GameSubmit' @{match_id=$mid} $tok[2]; Check 'Nothing left to send -> 400' ($r.Status -eq 400)
+$r=Api 'GameSubmit' @{match_id=$mid} $tok[2]; Check 'Sending again is harmless (200, already sent)' ($r.Status -eq 200 -and (J $r).already_sent -eq $true) "$($r.Status) $($r.Body)"
 $mr=Api 'MatchActiveInLeague' @{league_id=$L} $mgr.token
 Check 'The manager sees them in the approval list' ($mr.Status -eq 200 -and $mr.Body -match "$scorer") "$($mr.Status)"
 

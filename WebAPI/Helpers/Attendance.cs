@@ -145,7 +145,7 @@ CREATE TABLE dbo.Match_team(
                 db.Database.ExecuteSqlCommand("delete from dbo.Match_attendance where match_id=@p0 and user_id=@p1", matchId, userId);
             else
                 db.Database.ExecuteSqlCommand(@"
-MERGE dbo.Match_attendance AS t USING (SELECT @p0 AS match_id, @p1 AS user_id) AS s ON t.match_id=s.match_id AND t.user_id=s.user_id
+MERGE dbo.Match_attendance WITH (HOLDLOCK) AS t USING (SELECT @p0 AS match_id, @p1 AS user_id) AS s ON t.match_id=s.match_id AND t.user_id=s.user_id
 WHEN MATCHED THEN UPDATE SET status=@p2, updated_at=SYSUTCDATETIME()
 WHEN NOT MATCHED THEN INSERT(match_id,user_id,status,updated_at) VALUES(@p0,@p1,@p2,SYSUTCDATETIME());", matchId, userId, status);
 
@@ -169,6 +169,7 @@ WHEN NOT MATCHED THEN INSERT(match_id,user_id,status,updated_at) VALUES(@p0,@p1,
         {
             using (var tx = db.Database.BeginTransaction())
             {
+                GameStore.Lock(db, "match-split-" + matchId);   // two managers (or a double click) replacing the split at once
                 db.Database.ExecuteSqlCommand("delete from dbo.Match_team where match_id=@p0", matchId);
                 db.Database.ExecuteSqlCommand("delete from dbo.Match_split where match_id=@p0", matchId);
                 db.Database.ExecuteSqlCommand("insert into dbo.Match_split(match_id,team_count,mode,seed,balance_score,published,updated_at) values(@p0,@p1,@p2,@p3,@p4,@p5,SYSUTCDATETIME())",

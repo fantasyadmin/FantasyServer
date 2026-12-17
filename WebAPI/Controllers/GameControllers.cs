@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data.SqlClient;
 using System.Linq;
@@ -44,24 +44,29 @@ namespace WebAPI.Controllers
         /// <summary>Adds an event with the next sequence number; a repeated client_event_id returns the existing one (no duplicates).</summary>
         protected EventRow AddEvent(int gameId, string type, int? teamNo, int? userId, int? assistId, int second, string clientId, int createdBy)
         {
+            for (int attempt = 1; ; attempt++)
             try
             {
                 using (var tx = db.Database.BeginTransaction())
                 {
+                    GameStore.Lock(db, "game-events-" + gameId);   // one writer at a time per game: no duplicate seq, no deadlocks
                     var existing = db.Database.SqlQuery<int>("select event_id from dbo.Game_event where game_id=@p0 and client_event_id=@p1", gameId, clientId).FirstOrDefault();
                     if (existing == 0)
                     {
-                        int seq = db.Database.SqlQuery<int>("select isnull(max(seq),0)+1 from dbo.Game_event with (updlock, holdlock) where game_id=@p0", gameId).First();
+                        int seq = db.Database.SqlQuery<int>("select isnull(max(seq),0)+1 from dbo.Game_event where game_id=@p0", gameId).First();
                         db.Database.ExecuteSqlCommand(
                             "insert into dbo.Game_event(game_id,seq,type,team_no,user_id,assist_user_id,game_second,client_event_id,created_by) values(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8)",
                             gameId, seq, type, (object)teamNo ?? DBNull.Value, (object)userId ?? DBNull.Value, (object)assistId ?? DBNull.Value, second, clientId, createdBy);
                     }
                     tx.Commit();
                 }
+                break;
             }
             catch (Exception e)
             {
+                if (GameStore.IsDeadlock(e) && attempt < 4) { System.Threading.Thread.Sleep(40 * attempt); continue; }
                 if (!IsDuplicate(e)) throw;
+                break;
             }
             return GameStore.Events(db, gameId).First(x => x.client_event_id == clientId);
         }
@@ -185,9 +190,13 @@ namespace WebAPI.Controllers
         {
             try
             {
+                if (body == null) return Bad("The request data is invalid");
                 int? me = CurrentUserId; if (me == null) return Forbidden();
                 GameStore.EnsureSchema(db);
-                var list = (body["positions"] as JArray ?? new JArray()).Select(x => ((string)x ?? "").Trim().ToUpperInvariant()).Distinct().ToList();
+                if (body == null) return Bad("The request data is invalid");
+                var rawList = body["positions"] as JArray ?? new JArray();
+                if (rawList.Count > 3) return Bad("Choose up to 3 positions");
+                var list = rawList.Select(x => ((string)x ?? "").Trim().ToUpperInvariant()).Distinct().ToList();
                 if (list.Any(p => !GameStore.PositionCodes.Contains(p))) return Bad("Unknown position");
                 if (list.Count > 3) return Bad("Choose up to 3 positions");
                 if (list.Contains("ANY") && list.Count > 1) return Bad("Flexible can't be combined with other positions");
@@ -211,6 +220,7 @@ namespace WebAPI.Controllers
         {
             try
             {
+                if (body == null) return Bad("The request data is invalid");
                 int? me = CurrentUserId; if (me == null) return Forbidden();
                 GameStore.EnsureSchema(db);
                 bool done = body["done"] != null && (bool)body["done"];
@@ -236,6 +246,7 @@ namespace WebAPI.Controllers
         {
             try
             {
+                if (body == null) return Bad("The request data is invalid");
                 int? me = CurrentUserId; if (me == null) return Forbidden();
                 GameStore.EnsureSchema(db);
                 int? leagueId = Int(body, "league_id"), matchId = Int(body, "match_id");
@@ -267,6 +278,7 @@ namespace WebAPI.Controllers
         {
             try
             {
+                if (body == null) return Bad("The request data is invalid");
                 HttpResponseMessage err; var m = MemberMatch(Int(body, "match_id"), out err); if (err != null) return err;
                 if (!IsManager(m.league_id)) return Deny("Only the league manager can choose scorekeepers");
                 var split = AttendanceStore.GetSplit(db, m.match_id);
@@ -334,6 +346,7 @@ namespace WebAPI.Controllers
         {
             try
             {
+                if (body == null) return Bad("The request data is invalid");
                 HttpResponseMessage err; var m = MemberMatch(Int(body, "match_id"), out err); if (err != null) return err;
                 return Json(BuildState(m, CurrentUserId.Value));
             }
@@ -348,6 +361,7 @@ namespace WebAPI.Controllers
         {
             try
             {
+                if (body == null) return Bad("The request data is invalid");
                 HttpResponseMessage err; var m = MemberMatch(Int(body, "match_id"), out err); if (err != null) return err;
                 int me = CurrentUserId.Value;
                 var split = AttendanceStore.GetSplit(db, m.match_id);
@@ -407,6 +421,7 @@ namespace WebAPI.Controllers
         {
             try
             {
+                if (body == null) return Bad("The request data is invalid");
                 int? me = CurrentUserId; if (me == null) return Forbidden();
                 GameStore.EnsureSchema(db);
                 int? gameId = Int(body, "game_id");
@@ -446,7 +461,7 @@ namespace WebAPI.Controllers
 
                 int second = (int)(GameStore.ElapsedMs(g, GameStore.Now(db)) / 1000);
                 int? given = Int(body, "game_second");
-                if (given != null && given >= 0 && given <= 14400) second = given.Value;
+                if (given != null && given >= 0 && given <= second) second = given.Value;   // a late (queued) event keeps its own second; one from the future is replaced by the server clock
 
                 AddEvent(g.game_id, type, teamNo, userId, assist, second, clientId, me.Value);
                 if (type == "gk_change") { /* applied when totals are computed */ }
@@ -463,6 +478,7 @@ namespace WebAPI.Controllers
         {
             try
             {
+                if (body == null) return Bad("The request data is invalid");
                 int? me = CurrentUserId; if (me == null) return Forbidden();
                 GameStore.EnsureSchema(db);
                 int? gameId = Int(body, "game_id");
@@ -491,13 +507,13 @@ namespace WebAPI.Controllers
                 {
                     case "pause":
                         if (g.status != "live") return Conflict("The game is not running");
-                        db.Database.ExecuteSqlCommand("update dbo.Game set status='paused', paused_at=sysutcdatetime() where game_id=@p0 and status='live'", g.game_id);
-                        AddEvent(g.game_id, "pause", null, null, null, second, cid, me.Value);
+                        if (db.Database.ExecuteSqlCommand("update dbo.Game set status='paused', paused_at=sysutcdatetime() where game_id=@p0 and status='live'", g.game_id) > 0)
+                            AddEvent(g.game_id, "pause", null, null, null, second, cid, me.Value);
                         break;
                     case "resume":
                         if (g.status != "paused") return Conflict("The game is not paused");
-                        db.Database.ExecuteSqlCommand("update dbo.Game set status='live', paused_total_ms=paused_total_ms+datediff_big(millisecond, paused_at, sysutcdatetime()), paused_at=null where game_id=@p0 and status='paused'", g.game_id);
-                        AddEvent(g.game_id, "resume", null, null, null, second, cid, me.Value);
+                        if (db.Database.ExecuteSqlCommand("update dbo.Game set status='live', paused_total_ms=paused_total_ms+datediff_big(millisecond, paused_at, sysutcdatetime()), paused_at=null where game_id=@p0 and status='paused'", g.game_id) > 0)
+                            AddEvent(g.game_id, "resume", null, null, null, second, cid, me.Value);
                         break;
                     case "extend":
                         if (!active) return Conflict("The game is over");
@@ -515,9 +531,9 @@ namespace WebAPI.Controllers
                         break;
                     case "finish":
                         if (!active) return Conflict("The game is already over");
-                        db.Database.ExecuteSqlCommand(
-                            "update dbo.Game set status='finished', ended_at=sysutcdatetime(), paused_total_ms=paused_total_ms+case when paused_at is null then 0 else datediff_big(millisecond, paused_at, sysutcdatetime()) end, paused_at=null where game_id=@p0 and status in ('live','paused')", g.game_id);
-                        AddEvent(g.game_id, "finish", null, null, null, second, cid, me.Value);
+                        if (db.Database.ExecuteSqlCommand(
+                            "update dbo.Game set status='finished', ended_at=sysutcdatetime(), paused_total_ms=paused_total_ms+case when paused_at is null then 0 else datediff_big(millisecond, paused_at, sysutcdatetime()) end, paused_at=null where game_id=@p0 and status in ('live','paused')", g.game_id) > 0)
+                            AddEvent(g.game_id, "finish", null, null, null, second, g.game_id + "-finish", me.Value);
                         break;
                     default:
                         return Bad("Unknown action");
@@ -535,15 +551,23 @@ namespace WebAPI.Controllers
         {
             try
             {
+                if (body == null) return Bad("The request data is invalid");
                 HttpResponseMessage err; var m = MemberMatch(Int(body, "match_id"), out err); if (err != null) return err;
                 int me = CurrentUserId.Value;
                 bool isSk = GameStore.Scorekeepers(db, m.match_id).Any(s => s.user_id == me);
                 if (!isSk && !IsManager(m.league_id)) return Deny("Only a scorekeeper or the league manager can send the results");
 
+                using (var tx = db.Database.BeginTransaction())
+                {
+                GameStore.Lock(db, "game-submit-" + m.match_id);   // a double tap or manager + scorekeeper at once must not write the rows twice
                 var games = GameStore.Games(db, m.match_id);
                 if (games.Any(g => g.status == "live" || g.status == "paused")) return Conflict("A game is still in progress");
                 var todo = games.Where(g => g.status == "finished").ToList();
-                if (todo.Count == 0) return Bad("There are no finished games to send");
+                if (todo.Count == 0)
+                {
+                    if (games.Any(g => g.status == "submitted")) return Json(new { created = 0, updated = 0, skipped = 0, games = 0, already_sent = true });   // a double tap or the other person got there first
+                    return Bad("There are no finished games to send");
+                }
 
                 var userTeam = UserTeams(m.match_id);
                 var totals = GameStore.Totals(db, games, userTeam);
@@ -572,7 +596,9 @@ namespace WebAPI.Controllers
                 }
                 db.SaveChanges();
                 db.Database.ExecuteSqlCommand("update dbo.Game set status='submitted' where match_id=@p0 and status='finished'", m.match_id);
+                tx.Commit();
                 return Json(new { created, updated, skipped, games = todo.Count });
+                }
             }
             catch (Exception e) { return Failed(e); }
         }
