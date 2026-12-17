@@ -20,6 +20,7 @@ namespace WebAPI.Controllers
                 int? teamId = Int(teamData, "team_id");
                 if (teamId == null)
                     return Request.CreateResponse(HttpStatusCode.BadRequest, "no Data recieved");
+                if (!CanSeeTeam(teamId.Value)) return Forbidden();
 
                 Fantasy_team fs = db.Fantasy_team.FirstOrDefault(f => f.team_id == teamId.Value);
                 if (fs == null)

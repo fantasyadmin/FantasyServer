@@ -19,7 +19,7 @@ namespace WebAPI.Controllers
             {
                 int? leagueId = Int(teamData, "league_id");
                 if (leagueId == null)
-                    return Request.CreateResponse(HttpStatusCode.BadRequest, "league_id is required");
+                    return Request.CreateResponse(HttpStatusCode.BadRequest, "league_id is required");                if (!IsMember(leagueId.Value)) return Forbidden();
 
                 var teams = db.Fantasy_team.Where(a => a.league_id == leagueId.Value)
                     .Select(x => new { x.user_id, x.team_id, x.league_id, x.team_points, x.team_budget, x.player1, x.player2, x.player3, x.player4 })

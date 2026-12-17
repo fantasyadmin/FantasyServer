@@ -167,8 +167,14 @@ $r=Api 'ForgotPassword' 'POST' @{email="nobody_$stamp@test.local"}; Check 'Forgo
 $r=Api 'ForgotPassword' 'POST' @{email=$eM}; Check 'ForgotPassword ok' ($r.Status -eq 200) "$($r.Status)"
 $fm=LastMail $eM; $tmp=MailCode $fm
 Check 'Reset mail has a temporary password' ($tmp.Length -ge 8 -and $fm -match 'סיסמה חדשה') "$tmp"
+# a stranger can request a reset for any address, so the old password must keep working until the mailbox owner uses the new one
+$r=Api 'LogIn/5' 'POST' @{email=$eM;password=$pw}; Check 'After a reset request the old password still works' ($r.Status -eq 200) "$($r.Status)"
 $r=Api 'LogIn/5' 'POST' @{email=$eM;password=$tmp}; Check 'Login with emailed temp password' ($r.Status -eq 200) "$($r.Status)"
-$r=Api 'LogIn/5' 'POST' @{email=$eM;password=$pw}; Check 'Old password no longer works' ($r.Status -eq 401) "$($r.Status)"
+$r=Api 'LogIn/5' 'POST' @{email=$eM;password=$pw}; Check 'Once the temp password is used, the old one stops working' ($r.Status -eq 401) "$($r.Status)"
+$r=Api 'LogIn/5' 'POST' @{email=$eM;password=$tmp}; Check 'The temp password is now the password' ($r.Status -eq 200) "$($r.Status)"
+$codes=@(); foreach($i in 1..4){ $s=(Api 'ForgotPassword' 'POST' @{email=$eM}).Status; $codes+=$s; if($s -eq 429){ break } }
+Check 'Reset emails to one address are capped (429)' ($codes -contains 429) "$($codes -join ',')"
+Sql "delete from Password_reset where user_id=(select user_id from [User] where email='$eM')" | Out-Null
 # ---- join another league (user eM already owns a league of their own; join the demo league 1007)
 $lm=Api 'LogIn/5' 'POST' @{email=$eM;password=$tmp}; $lmj=J $lm; $tokM=$lmj.token; $uM=$lmj.user_id
 $r=Api 'JoinLeague' 'POST' @{league_id=1007} $tokM; Check 'JoinLeague ok' ($r.Status -eq 200) "$($r.Status) $($r.Body)"

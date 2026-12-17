@@ -18,7 +18,7 @@ namespace WebAPI.Controllers
             {
                 int? leagueId = Int(matchData, "league_id");
                 if (leagueId == null)
-                    return Request.CreateResponse(HttpStatusCode.BadRequest, "league_id is required");
+                    return Request.CreateResponse(HttpStatusCode.BadRequest, "league_id is required");                if (!IsMember(leagueId.Value)) return Forbidden();
 
                 DateTime now = DateTime.Now;
                 DateTime today = DateTime.Today;

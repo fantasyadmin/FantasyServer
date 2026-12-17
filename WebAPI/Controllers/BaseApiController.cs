@@ -24,6 +24,12 @@ namespace WebAPI.Controllers
 
         protected HttpResponseMessage ServerError(Exception e, string context)
         {
+            // A number sent as text or a broken body is the caller's mistake, not ours: answer 400, not 500.
+            if (IsBadInput(e))
+            {
+                logger.Info("Bad input (" + context + "): " + e.Message);
+                return Request.CreateResponse(HttpStatusCode.BadRequest, "The request data is invalid");
+            }
             logger.Error(e, context);
             return Request.CreateResponse(HttpStatusCode.InternalServerError, "Something went wrong, please try again later");
         }
@@ -66,6 +72,32 @@ namespace WebAPI.Controllers
         }
 
         /// <summary>The mail server refused or could not be reached: a temporary problem, said as such (502).</summary>
+        /// <summary>The caller belongs to this league (any member may read the league's teams, matches and players).</summary>
+        protected bool IsMember(int leagueId)
+        {
+            if (!AuthSettings.Enforce) return true;
+            int? me = CurrentUserId;
+            return me != null && db.Listed_in.Any(l => l.user_id == me.Value && l.league_id == leagueId);
+        }
+
+        /// <summary>The caller may look at this fantasy team: it belongs to one of the caller's leagues.</summary>
+        protected bool CanSeeTeam(int teamId)
+        {
+            if (!AuthSettings.Enforce) return true;
+            int? me = CurrentUserId;
+            return me != null && db.Fantasy_team.Any(t => t.team_id == teamId && db.Listed_in.Any(l => l.user_id == me.Value && l.league_id == t.league_id));
+        }
+
+        /// <summary>The caller and this player play in at least one league together (or it is the caller).</summary>
+        protected bool SharesLeagueWith(int userId)
+        {
+            if (!AuthSettings.Enforce) return true;
+            int? me = CurrentUserId;
+            if (me == null) return false;
+            if (me.Value == userId) return true;
+            return db.Listed_in.Any(a => a.user_id == me.Value && db.Listed_in.Any(b => b.user_id == userId && b.league_id == a.league_id));
+        }
+
         protected HttpResponseMessage MailFailed(Exception e)
         {
             logger.Error(e, "Sending mail failed in " + GetType().Name);

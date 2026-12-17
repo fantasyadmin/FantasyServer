@@ -15,6 +15,7 @@ namespace WebAPI.Controllers
             {
                 int? teamId = Int(teamData, "team_id");
                 if (teamId == null) return Request.CreateResponse(HttpStatusCode.BadRequest, "team_id is required");
+                if (!CanSeeTeam(teamId.Value)) return Forbidden();
                 return Respond(new TeamService(db, logger).Get(teamId.Value));
             }
             catch (Exception e) { return Failed(e); }

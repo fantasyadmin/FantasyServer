@@ -44,6 +44,13 @@ CREATE TABLE dbo.Game_event(
 IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='UX_Game_one_active' AND object_id=OBJECT_ID('dbo.Game'))
 CREATE UNIQUE INDEX UX_Game_one_active ON dbo.Game(match_id) WHERE status IN ('live','paused');
 GO
+-- "forgot password": the temporary password waits here and only replaces the real one when it is used
+IF OBJECT_ID('dbo.Password_reset') IS NULL
+CREATE TABLE dbo.Password_reset(
+  user_id int NOT NULL CONSTRAINT PK_Password_reset PRIMARY KEY,
+  password_hash varchar(200) NOT NULL,
+  created_at datetime2 NOT NULL CONSTRAINT DF_Password_reset_created DEFAULT SYSUTCDATETIME());
+GO
 -- set when a goal is added, cancelled or restored after the final whistle
 IF COL_LENGTH('dbo.Game_event','after_end') IS NULL ALTER TABLE dbo.Game_event ADD after_end bit NOT NULL CONSTRAINT DF_Game_event_after_end DEFAULT 0;
 GO

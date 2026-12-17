@@ -17,6 +17,7 @@ namespace WebAPI.Controllers
             try
             {
                 int? leagueId = (int?)leagueData["league_id"];
+                if (leagueId != null && !IsMember(leagueId.Value)) return Forbidden();
                 League l1 = leagueId == null ? null : db.League.FirstOrDefault(l => l.league_id == leagueId.Value);
                 if (l1 == null)
                     return Request.CreateResponse(HttpStatusCode.NotFound, "Could not find League");
