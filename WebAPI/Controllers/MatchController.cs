@@ -1,162 +1,130 @@
-﻿using System;
-using System.Collections.Generic;
+using System;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Formatting;
-using System.Web.Http;
 using ClassLibrary2;
-using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using NLog;
+using WebAPI.Helpers;
 
 namespace WebAPI.Controllers
 {
-
-    public class MatchController : ApiController
+    public class MatchController : BaseApiController
     {
-        private static Logger logger = LogManager.GetCurrentClassLogger();
-
-        bgroup89_prod_Entities db = new bgroup89_prod_Entities();
-        // GET: api/Match
-        //public IEnumerable<string> Get()
-        //{
-        //    return new string[] { "value1", "value2" };
-        //}
-
-        // GET: api/Match/5
-        //recive match_id. return Match
-        //get match details
+        // GET: api/Match  (body: match_id)
         public HttpResponseMessage Get(JObject matchData)
         {
-            Match match = JsonConvert.DeserializeObject<Match>(matchData.ToString());
-
             try
             {
-                var m1 = db.Match.Where(m => m.match_id == match.match_id).Select(x => new { x.match_id, x.league_id, x.lng, x.lat, x.match_date, x.match_time, x.team_color1, x.team_color2 }).FirstOrDefault();
-
-                if (m1 == null)
-                {
-                    return Request.CreateResponse(HttpStatusCode.NotFound, $"Match {match.match_id} was not found");
-                }
-
-                string matchDateStr = m1.match_date.ToString().Substring(0, 10);
-
-                return Request.CreateResponse(HttpStatusCode.OK, new { m1.match_id, m1.league_id, m1.match_time, matchDateStr, m1.lat, m1.lng, m1.team_color1, m1.team_color2 }, JsonMediaTypeFormatter.DefaultMediaType);
-            }
-            catch (Exception e)
-            {
-
-                logger.Error("Bad Request, could not edit data for match: " + match.match_id + "=======>" + e);
-                return Request.CreateResponse(HttpStatusCode.BadRequest, e);
-            }
-
-
-        }
-
-        // POST: api/Match
-        //Create new Match
-        //recive match_date, match_time, location, team_color1, team_color2, league_id. return Match
-        public HttpResponseMessage Post(JObject matchData)
-        {
-            logger.Trace("POST - MatchController");
-            //Converting userData to User
-            try
-            {
-                Match match = JsonConvert.DeserializeObject<Match>(matchData.ToString());
-                League league = JsonConvert.DeserializeObject<League>(matchData.ToString());
-                Player player = JsonConvert.DeserializeObject<Player>(matchData.ToString());
-                // string strLocation = JsonConvert.DeserializeObject<string>(str.ToString());
-
-                League l1 = db.League.Where(l => l.league_id == league.league_id).FirstOrDefault();
-                if (l1 == null)
-                {
-                    return Request.CreateResponse(HttpStatusCode.NotFound, $"League {league.league_id} not found");
-                }
-
-                string strhDate = matchData["match_date"].ToString(); //Convert.ToDateTime(match.match_date);
-                string strTime = matchData["match_time"].ToString();
-                double lng = (double)match.lng;
-                double lat = (double)match.lat;
-
-
-                DateTime matchDate = DateTime.Parse(strhDate);
-                TimeSpan matchTime = TimeSpan.Parse(strTime);
-                //System.Data.Entity.Spatial.DbGeography matchLocation = System.Data.Entity.Spatial.DbGeography.FromText("POINT(47.605049 -82.336106)",4326);
-
-                Match m1 = new Match()
-                {
-                    match_date = matchDate,
-                    match_time = matchTime,
-                    lng = lng,
-                    lat = lat,
-                    team_color1 = match.team_color1,
-                    team_color2 = match.team_color2,
-                    league_id = l1.league_id
-                };
-
-                //TimeSpan time = TimeSpan.Parse("07:35");
-
-                db.Match.Add(m1);
-                db.SaveChanges();
-
-
-                //int length = m1.match_date.ToString().Length;
-
-                string day = m1.match_date.Day.ToString();
-                string month = m1.match_date.Month.ToString();
-                string year = m1.match_date.Year.ToString();
-
-                string matchDateStr = day + "/" + month + "/" + year;
+                Match m1 = Find(matchData, out HttpResponseMessage error);
+                if (error != null) return error;
 
                 return Request.CreateResponse(HttpStatusCode.OK, new
                 {
                     m1.match_id,
-                    matchDateStr,
+                    m1.league_id,
+                    m1.match_time,
+                    matchDateStr = MatchFormat.Date(m1.match_date),
+                    m1.lat,
+                    m1.lng,
+                    m1.team_color1,
+                    m1.team_color2
+                }, JsonMediaTypeFormatter.DefaultMediaType);
+            }
+            catch (Exception e)
+            {
+                return Failed(e);
+            }
+        }
+
+        // POST: api/Match  (body: league_id, match_date, match_time, lat, lng, team_color1, team_color2) - schedule a match
+        public HttpResponseMessage Post(JObject matchData)
+        {
+            try
+            {
+                int? leagueId = Int(matchData, "league_id");
+                if (leagueId == null)
+                    return Request.CreateResponse(HttpStatusCode.BadRequest, "league_id is required");
+
+                League l1 = db.League.FirstOrDefault(l => l.league_id == leagueId.Value);
+                if (l1 == null)
+                    return Request.CreateResponse(HttpStatusCode.NotFound, "League was not found");
+                if (!IsManager(l1.league_id))
+                    return Forbidden();
+
+                DateTime matchDate;
+                TimeSpan matchTime;
+                if (matchData["match_date"] == null || !DateTime.TryParse((string)matchData["match_date"], out matchDate))
+                    return Request.CreateResponse(HttpStatusCode.BadRequest, "match_date is missing or invalid");
+                if (matchData["match_time"] == null || !TimeSpan.TryParse((string)matchData["match_time"], out matchTime))
+                    return Request.CreateResponse(HttpStatusCode.BadRequest, "match_time is missing or invalid");
+
+                Match m1 = new Match
+                {
+                    match_date = matchDate,
+                    match_time = matchTime,
+                    lng = (double?)matchData["lng"],
+                    lat = (double?)matchData["lat"],
+                    team_color1 = (string)matchData["team_color1"],
+                    team_color2 = (string)matchData["team_color2"],
+                    league_id = l1.league_id
+                };
+                db.Match.Add(m1);
+                db.SaveChanges();
+
+                return Request.CreateResponse(HttpStatusCode.OK, new
+                {
+                    m1.match_id,
+                    matchDateStr = m1.match_date.Day + "/" + m1.match_date.Month + "/" + m1.match_date.Year,
                     m1.match_time,
                     m1.lng,
                     m1.lat,
                     m1.team_color1,
                     m1.team_color2,
-                    m1.league_id,
+                    m1.league_id
                 }, JsonMediaTypeFormatter.DefaultMediaType);
             }
             catch (Exception e)
             {
-                logger.Error("Bad Request" + e);
-                return Request.CreateResponse(HttpStatusCode.BadRequest, e);
+                return Failed(e);
             }
         }
 
-        // PUT: api/Match/5
+        // PUT: api/Match  (body: match_id + any of match_date, match_time, team_color1, team_color2)
+        // Only the fields that are sent are changed (a missing date used to overwrite the match with 01/01/0001).
         public HttpResponseMessage Put(JObject matchData)
         {
             try
             {
-                Match match = JsonConvert.DeserializeObject<Match>(matchData.ToString());
+                Match m1 = Find(matchData, out HttpResponseMessage error);
+                if (error != null) return error;
 
-                Match m1 = db.Match.Where(m => m.match_id == match.match_id).FirstOrDefault();
+                if (!IsManager(m1.league_id))
+                    return Forbidden();
 
-                if (m1 == null)
+                if (matchData["match_date"] != null)
                 {
-                    return Request.CreateResponse(HttpStatusCode.NotFound, $"Match {match.match_id} was not found");
+                    DateTime d;
+                    if (!DateTime.TryParse((string)matchData["match_date"], out d))
+                        return Request.CreateResponse(HttpStatusCode.BadRequest, "match_date is invalid");
+                    m1.match_date = d;
                 }
-
-                m1.match_date = match.match_date;
-                m1.match_time = match.match_time;
-                //m1.location = match.location;
-                m1.team_color1 = match.team_color1;
-                m1.team_color2 = match.team_color2;
+                if (matchData["match_time"] != null)
+                {
+                    TimeSpan t;
+                    if (!TimeSpan.TryParse((string)matchData["match_time"], out t))
+                        return Request.CreateResponse(HttpStatusCode.BadRequest, "match_time is invalid");
+                    m1.match_time = t;
+                }
+                if (matchData["team_color1"] != null) m1.team_color1 = (string)matchData["team_color1"];
+                if (matchData["team_color2"] != null) m1.team_color2 = (string)matchData["team_color2"];
                 db.SaveChanges();
-
-                string matchDateStr = m1.match_date.ToString().Substring(0, 10);
 
                 return Request.CreateResponse(HttpStatusCode.OK, new
                 {
                     m1.match_id,
-                    matchDateStr,
+                    matchDateStr = MatchFormat.Date(m1.match_date),
                     m1.match_time,
-                    //m1.location,
                     m1.team_color1,
                     m1.team_color2,
                     m1.league_id
@@ -164,65 +132,55 @@ namespace WebAPI.Controllers
             }
             catch (Exception e)
             {
-                logger.Error("Bad Request" + e);
-                return Request.CreateResponse(HttpStatusCode.BadRequest, e.InnerException);
+                return Failed(e);
             }
         }
-        //}
 
-        // DELETE: api/Match/5
-        //Delete Match
-        //recive match_id. return ActiveIn
+        // DELETE: api/Match  (body: match_id) - deletes the match and its result forms in one save
         public HttpResponseMessage Delete(JObject matchData)
         {
             try
             {
-                Match match = JsonConvert.DeserializeObject<Match>(matchData.ToString());
-                Active_in active_In = JsonConvert.DeserializeObject<Active_in>(matchData.ToString());
+                Match m1 = Find(matchData, out HttpResponseMessage error);
+                if (error != null) return error;
 
-                Match m1 = db.Match.Where(m => m.match_id == match.match_id).FirstOrDefault();
+                if (!IsManager(m1.league_id))
+                    return Forbidden();
 
-                if (m1 == null)
-                {
-                    return Request.CreateResponse(HttpStatusCode.NotFound, $"Match {match.match_id} was not found");
-                }
-
-                var ac1 = db.Active_in.Where(ac => ac.match_id == m1.match_id).ToList();
-                foreach (var item in ac1)
-                {
-                    if (ac1 != null)
-                    {
-                        db.Active_in.Remove(item);
-                        db.SaveChanges();
-                    }
-                }
-
-
+                db.Active_in.RemoveRange(db.Active_in.Where(ac => ac.match_id == m1.match_id).ToList());
+                WebAPI.Helpers.AttendanceStore.DeleteForMatches(db, "@p0", m1.match_id);
                 db.Match.Remove(m1);
                 db.SaveChanges();
 
-                string matchDateStr = m1.match_date.ToString().Substring(0, 10);
-
                 return Request.CreateResponse(HttpStatusCode.OK, new
                 {
-
                     m1.match_id,
-                    matchDateStr,
+                    matchDateStr = MatchFormat.Date(m1.match_date),
                     m1.match_time,
                     m1.lng,
                     m1.lat,
                     m1.league_id
-
-
                 }, JsonMediaTypeFormatter.DefaultMediaType);
             }
             catch (Exception e)
             {
-                logger.Error("Bad Request" + e);
-                return Request.CreateResponse(HttpStatusCode.BadRequest, e);
+                return Failed(e);
             }
-
         }
 
+        private Match Find(JObject data, out HttpResponseMessage error)
+        {
+            error = null;
+            int? matchId = Int(data, "match_id");
+            if (matchId == null)
+            {
+                error = Request.CreateResponse(HttpStatusCode.BadRequest, "match_id is required");
+                return null;
+            }
+            Match m1 = db.Match.FirstOrDefault(m => m.match_id == matchId.Value);
+            if (m1 == null)
+                error = Request.CreateResponse(HttpStatusCode.NotFound, "Match was not found");
+            return m1;
+        }
     }
 }

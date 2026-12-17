@@ -1,68 +1,48 @@
-﻿using System;
-using System.Collections.Generic;
+using System;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
-using System.Net.Http.Formatting;
-using System.Web.Http;
 using ClassLibrary2;
-using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using NLog;
 
 namespace WebAPI.Controllers
 {
-    public class ChangeManagerController : ApiController
+    public class ChangeManagerController : BaseApiController
     {
-        private static Logger logger = LogManager.GetCurrentClassLogger();
-
-        bgroup89_prod_Entities db = new bgroup89_prod_Entities();
-        // GET: api/ChangeManager
-        //public IEnumerable<string> Get()
-        //{
-        //    return new string[] { "value1", "value2" };
-        //}
-
-        // GET: api/ChangeManager/5
-        public string Get(int id)
+        // POST: api/ChangeManager  (body: user_id [, league_id]) - make the player a manager of the caller's league
+        public HttpResponseMessage Post(JObject playerData)
         {
-            return "value";
-        }
-
-        // POST: api/ChangeManager
-        public HttpResponseMessage Post(JObject playerhData)
-        {
-            Player player = JsonConvert.DeserializeObject<Player>(playerhData.ToString());
-
             try
             {
-                Player p1 = db.Player.Where(p => p.user_id == player.user_id).FirstOrDefault();
+                int? userId = Int(playerData, "user_id");
+                if (userId == null)
+                    return Request.CreateResponse(HttpStatusCode.BadRequest, "user_id is required");
 
+                Player p1 = db.Player.FirstOrDefault(p => p.user_id == userId.Value);
                 if (p1 == null)
-                {
-                    return Request.CreateResponse(HttpStatusCode.NotFound, $"User {player.user_id}, was not found");
-                }
+                    return Request.CreateResponse(HttpStatusCode.NotFound, "Player not found");
 
-                p1.league_manager = true;
+                // The nominee becomes a manager of the league(s) the CALLER manages (optionally narrowed with league_id),
+                // not of every league they belong to.
+                int? leagueId = Int(playerData, "league_id");
+                var memberships = db.Listed_in.Where(l => l.user_id == userId.Value).ToList();
+                if (leagueId != null) memberships = memberships.Where(l => l.league_id == leagueId.Value).ToList();
+                if (memberships.Count == 0)
+                    return Request.CreateResponse(HttpStatusCode.NotFound, "The player is not a member of the league");
+
+                memberships = memberships.Where(l => IsManager(l.league_id)).ToList();
+                if (memberships.Count == 0)
+                    return Forbidden();
+
+                foreach (var m in memberships) m.is_manager = true;
+                p1.league_manager = true;   // legacy flag = "manages at least one league"
                 db.SaveChanges();
-
                 return Request.CreateResponse(HttpStatusCode.OK);
             }
             catch (Exception e)
             {
-                logger.Error($"Bad Request, could not change league manager {player.user_id}.\n{e}");
-                return Request.CreateResponse(HttpStatusCode.BadRequest, e);
+                return Failed(e);
             }
-        }
-
-        // PUT: api/ChangeManager/5
-        public void Put(int id, [FromBody]string value)
-        {
-        }
-
-        // DELETE: api/ChangeManager/5
-        public void Delete(int id)
-        {
         }
     }
 }

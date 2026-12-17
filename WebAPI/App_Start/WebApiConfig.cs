@@ -12,10 +12,13 @@ namespace WebAPI
         {
             EnableCorsAttribute cors = new EnableCorsAttribute("*", "*", "*");
             config.EnableCors(cors);
+            config.MessageHandlers.Add(new WebAPI.Helpers.JsonBodyUnwrapHandler());
+            config.MessageHandlers.Add(new WebAPI.Helpers.JwtAuthHandler());
+            config.Filters.Add(new WebAPI.Helpers.ApiAuthorizeAttribute());
+            // Never send stack traces / exception details to clients, even for unhandled errors.
+            config.IncludeErrorDetailPolicy = IncludeErrorDetailPolicy.Never;
             // Web API configuration and services
 
-            //config.EnableCors();
-            config.EnableCors();
             // Web API routes
             config.MapHttpAttributeRoutes();
 

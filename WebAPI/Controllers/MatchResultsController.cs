@@ -1,52 +1,30 @@
-﻿using System;
-using System.Collections.Generic;
+using System;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Formatting;
-using System.Web.Http;
 using ClassLibrary2;
-using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using NLog;
 
 namespace WebAPI.Controllers
 {
-    public class MatchResultsController : ApiController
+    public class MatchResultsController : BaseApiController
     {
-        private static Logger logger = LogManager.GetCurrentClassLogger();
-
-        bgroup89_prod_Entities db = new bgroup89_prod_Entities();
-        // GET: api/MatchResults
-        //public IEnumerable<string> Get()
-        //{
-        //    return new string[] { "value1", "value2" };
-        //}
-
-        //get active in data
-        // GET: api/MatchResults/5
+        // GET: api/MatchResults  (body: user_id, match_id)
         public HttpResponseMessage Get(JObject matchData)
         {
-            Active_in active_In = JsonConvert.DeserializeObject<Active_in>(matchData.ToString());
             try
             {
-                if (active_In == null)
-                {
-                    return Request.CreateResponse(HttpStatusCode.BadRequest);
-                }
+                Active_in ac1 = Find(matchData, out HttpResponseMessage error);
+                if (error != null) return error;
 
-                Active_in ac1 = db.Active_in.Where(a => a.user_id == active_In.user_id && a.match_id == active_In.match_id).FirstOrDefault();
-                Player p1 = db.Player.Where(p => p.user_id == ac1.user_id).FirstOrDefault();
-
+                Player p1 = db.Player.FirstOrDefault(p => p.user_id == ac1.user_id);
                 return Request.CreateResponse(HttpStatusCode.OK, new
                 {
-                    //player data
                     ac1.user_id,
-                    p1.nickname,
-                    p1.picture,
-                    //league data
+                    nickname = p1 == null ? null : p1.nickname,
+                    picture = p1 == null ? null : p1.picture,
                     ac1.league_id,
-                    //match data
                     ac1.match_id,
                     ac1.wins,
                     ac1.pen_missed,
@@ -58,149 +36,151 @@ namespace WebAPI.Controllers
             }
             catch (Exception e)
             {
-                logger.Error("Bad Request, could not edit data for match: " + active_In.match_id + "and Player: " + active_In.user_id + "=======>" + e);
-                return Request.CreateResponse(HttpStatusCode.BadRequest, e);
+                return Failed(e);
             }
         }
 
-        //create new Active IN
-        //recive user_id, match_id, league_id, pen_missed, wins, match_color, goals_scored, goals_recieved, assists. return new Active_in
-        // POST: api/MatchResults
+        // POST: api/MatchResults  - a player submits the results form of a match (waits for the manager's approval)
         public HttpResponseMessage Post(JObject matchData)
         {
-            Active_in active_In = JsonConvert.DeserializeObject<Active_in>(matchData.ToString());
-
             try
             {
-                if (active_In == null)
-                {
-                    return Request.CreateResponse(HttpStatusCode.BadRequest);
-                }
+                int? userId = Int(matchData, "user_id"), matchId = Int(matchData, "match_id");
+                if (userId == null || matchId == null)
+                    return Request.CreateResponse(HttpStatusCode.BadRequest, "user_id and match_id are required");
 
-                Active_in ac = db.Active_in.Where(a => a.user_id == active_In.user_id && a.match_id == active_In.match_id).FirstOrDefault();
+                if (!IsSelf(userId))
+                    return Forbidden();
 
-                if (ac != null)
-                {
+                string invalid = InvalidResults(matchData);
+                if (invalid != null)
+                    return Request.CreateResponse(HttpStatusCode.BadRequest, invalid);
+
+                Active_in incoming = matchData.ToObject<Active_in>();
+
+                if (db.Active_in.Any(a => a.user_id == userId.Value && a.match_id == matchId.Value))
                     return Request.CreateResponse(HttpStatusCode.BadRequest, "Can't submit more than 1 Match Results form. Please wait for League Manager's approval, or Edit your existing form");
-                }
 
-                Active_in ac1 = new Active_in()
+                Match match = db.Match.FirstOrDefault(m => m.match_id == matchId.Value);
+                if (match == null)
+                    return Request.CreateResponse(HttpStatusCode.NotFound, "Match was not found");
+
+                if (!db.Listed_in.Any(l => l.user_id == userId.Value && l.league_id == match.league_id))
+                    return Request.CreateResponse(HttpStatusCode.BadRequest, "Player is not a member of this match's league");
+
+                Active_in ac1 = new Active_in
                 {
-                    assists = active_In.assists,
-                    goals_recieved = active_In.goals_recieved,
-                    goals_scored = active_In.goals_scored,
-                    match_color = active_In.match_color,
-                    pen_missed = active_In.pen_missed,
-                    wins = active_In.wins,
-                    //attending = active_In.attending,
-                    league_id = active_In.league_id,
-                    match_id = active_In.match_id,
-                    user_id = active_In.user_id
+                    assists = incoming.assists,
+                    goals_recieved = incoming.goals_recieved,
+                    goals_scored = incoming.goals_scored,
+                    match_color = incoming.match_color,
+                    pen_missed = incoming.pen_missed,
+                    wins = incoming.wins,
+                    league_id = match.league_id,          // taken from the match, not trusted from the client
+                    match_id = match.match_id,
+                    user_id = userId.Value
                 };
-
                 db.Active_in.Add(ac1);
                 db.SaveChanges();
-                //ac1 = db.Active_in.Where(a => a.user_id == active_In.user_id && a.match_id == active_In.match_id).FirstOrDefault();
 
-                //Keep results until league manager approves if player attended match
-                //if (ac1.attending == 1)
-                //{
-                //    ac1.assists = active_In.assists;
-                //    ac1.goals_recieved = active_In.goals_recieved;
-                //    ac1.goals_scored = active_In.goals_scored;
-                //    ac1.match_color = active_In.match_color;
-                //    ac1.pen_missed = active_In.pen_missed;
-                //}
-
-                return Request.CreateResponse(HttpStatusCode.OK, new
-                {
-                    ac1.user_id,
-                    ac1.match_id,
-                    ac1.league_id,
-                    ac1.wins,
-                    ac1.pen_missed,
-                    ac1.match_color,
-                    ac1.goals_scored,
-                    ac1.goals_recieved,
-                    ac1.assists
-                }, JsonMediaTypeFormatter.DefaultMediaType);
+                return Request.CreateResponse(HttpStatusCode.OK, Result(ac1), JsonMediaTypeFormatter.DefaultMediaType);
             }
             catch (Exception e)
             {
-                logger.Error("Bad Request, could not edit data for match: " + active_In.match_id + "and Player: " + active_In.user_id + "=======>" + e);
-                return Request.CreateResponse(HttpStatusCode.BadRequest, e);
+                return Failed(e);
             }
         }
 
-        // PUT: api/MatchResults/5
+        // PUT: api/MatchResults  - the player edits a form that was not approved yet
         public HttpResponseMessage Put(JObject matchData)
         {
-            Active_in active_In = JsonConvert.DeserializeObject<Active_in>(matchData.ToString());
             try
             {
-                if (active_In == null)
-                {
-                    return Request.CreateResponse(HttpStatusCode.BadRequest);
-                }
+                Active_in ac1 = Find(matchData, out HttpResponseMessage error);
+                if (error != null) return error;
 
-                Active_in ac1 = db.Active_in.Where(a => a.user_id == active_In.user_id && a.match_id == active_In.match_id).FirstOrDefault();
+                if (ac1.apporval_status != 0)
+                    return Request.CreateResponse(HttpStatusCode.BadRequest, "These results were already approved and can't be edited");
 
-                //Keep results until league manager approves if player attended match
-                    ac1.assists = active_In.assists;
-                    ac1.goals_recieved = active_In.goals_recieved;
-                    ac1.goals_scored = active_In.goals_scored;
-                    ac1.match_color = active_In.match_color;
-                    ac1.pen_missed = active_In.pen_missed;
+                string invalid = InvalidResults(matchData);
+                if (invalid != null)
+                    return Request.CreateResponse(HttpStatusCode.BadRequest, invalid);
 
+                Active_in incoming = matchData.ToObject<Active_in>();
+                ac1.assists = incoming.assists;
+                ac1.goals_recieved = incoming.goals_recieved;
+                ac1.goals_scored = incoming.goals_scored;
+                ac1.match_color = incoming.match_color;
+                ac1.pen_missed = incoming.pen_missed;
+                if (matchData["wins"] != null) ac1.wins = incoming.wins;   // wins used to be ignored on edit
                 db.SaveChanges();
 
-                return Request.CreateResponse(HttpStatusCode.OK, new
-                {
-                    ac1.user_id,
-                    ac1.match_id,
-                    ac1.league_id,
-                    ac1.wins,
-                    ac1.pen_missed,
-                    ac1.match_color,
-                    ac1.goals_scored,
-                    ac1.goals_recieved,
-                    ac1.assists
-                }, JsonMediaTypeFormatter.DefaultMediaType);
+                return Request.CreateResponse(HttpStatusCode.OK, Result(ac1), JsonMediaTypeFormatter.DefaultMediaType);
             }
             catch (Exception e)
             {
-                logger.Error("Bad Request, could not edit data for match: " + active_In.match_id + "and Player: " + active_In.user_id + "=======>" + e);
-                return Request.CreateResponse(HttpStatusCode.BadRequest, e);
+                return Failed(e);
             }
         }
 
-        // DELETE: api/MatchResults/5
+        // DELETE: api/MatchResults  - withdraw a form that was not approved yet (it used to return OK without deleting anything)
         public HttpResponseMessage Delete(JObject matchData)
         {
-            Active_in active_In = JsonConvert.DeserializeObject<Active_in>(matchData.ToString());
-
             try
             {
-                Active_in ac1 = db.Active_in.Where(a => a.user_id == active_In.user_id && a.match_id == active_In.match_id).FirstOrDefault();
+                Active_in ac1 = Find(matchData, out HttpResponseMessage error);
+                if (error != null) return error;
 
-                return Request.CreateResponse(HttpStatusCode.OK, new
-                {
-                    ac1.user_id,
-                    ac1.match_id,
-                    ac1.league_id,
-                    ac1.wins,
-                    ac1.pen_missed,
-                    ac1.match_color,
-                    ac1.goals_scored,
-                    ac1.goals_recieved,
-                    ac1.assists
-                }, JsonMediaTypeFormatter.DefaultMediaType);
+                if (ac1.apporval_status != 0)
+                    return Request.CreateResponse(HttpStatusCode.BadRequest, "These results were already approved and can't be deleted");
+
+                object deleted = Result(ac1);
+                db.Active_in.Remove(ac1);
+                db.SaveChanges();
+
+                return Request.CreateResponse(HttpStatusCode.OK, deleted, JsonMediaTypeFormatter.DefaultMediaType);
             }
             catch (Exception e)
             {
-                logger.Error("Bad Request, could not delete data for match: " + active_In.match_id + "and Player: " + active_In.user_id + "=======>" + e);
-                return Request.CreateResponse(HttpStatusCode.BadRequest, e);
+                return Failed(e);
             }
+        }
+
+        private Active_in Find(JObject data, out HttpResponseMessage error)
+        {
+            error = null;
+            int? userId = Int(data, "user_id"), matchId = Int(data, "match_id");
+            if (userId == null || matchId == null)
+            {
+                error = Request.CreateResponse(HttpStatusCode.BadRequest, "user_id and match_id are required");
+                return null;
+            }
+
+            Active_in ac1 = db.Active_in.FirstOrDefault(a => a.user_id == userId.Value && a.match_id == matchId.Value);
+            if (ac1 == null)
+                error = Request.CreateResponse(HttpStatusCode.NotFound, "Match results were not found");
+            else if (!IsSelf(userId) && !IsManager(ac1.league_id))
+            {
+                error = Forbidden();
+                return null;
+            }
+            return ac1;
+        }
+
+        private static object Result(Active_in ac1)
+        {
+            return new
+            {
+                ac1.user_id,
+                ac1.match_id,
+                ac1.league_id,
+                ac1.wins,
+                ac1.pen_missed,
+                ac1.match_color,
+                ac1.goals_scored,
+                ac1.goals_recieved,
+                ac1.assists
+            };
         }
     }
 }

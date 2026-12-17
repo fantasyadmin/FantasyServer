@@ -1,46 +1,36 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Formatting;
-using System.Web.Http;
-using ClassLibrary2;
-using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using NLog;
 
 namespace WebAPI.Controllers
 {
-    public class TeamsInLeagueController : ApiController
+    public class TeamsInLeagueController : BaseApiController
     {
-        private static Logger logger = LogManager.GetCurrentClassLogger();
-
-        bgroup89_prod_Entities db = new bgroup89_prod_Entities();
-        // GET: api/TeamsInLeague
-        public IEnumerable<string> Get()
+        // POST: api/TeamsInLeague  (body: league_id)
+        // Returns every fantasy team of the league with its (up to) four players.
+        // Two queries in total (it used to run four extra queries for every team).
+        public HttpResponseMessage Post(JObject teamData)
         {
-            return new string[] { "value1", "value2" };
-        }
-
-        // GET: api/TeamsInLeague/5
-        public string Get(int id)
-        {
-            return "value";
-        }
-
-        // POST: api/TeamsInLeague
-        public IEnumerable <object> Post(JObject teamData)
-        {
-            logger.Trace("POST - ManageFantasyTeamController");
-
-            //get the users fantasy team
-            Fantasy_team fantasy_Team = JsonConvert.DeserializeObject<Fantasy_team>(teamData.ToString());
-            var ft = db.Fantasy_team.Where(a => a.league_id == fantasy_Team.league_id).ToList().Select(x => new { x.user_id, x.team_id, x.league_id, x.team_points, x.team_budget, x.player1, x.player2, x.player3, x.player4});
-
-            foreach (var item in ft)
+            try
             {
-                var pl1 = db.Player.Where(p => p.user_id == item.player1).Select(x => new
+                int? leagueId = Int(teamData, "league_id");
+                if (leagueId == null)
+                    return Request.CreateResponse(HttpStatusCode.BadRequest, "league_id is required");
+
+                var teams = db.Fantasy_team.Where(a => a.league_id == leagueId.Value)
+                    .Select(x => new { x.user_id, x.team_id, x.league_id, x.team_points, x.team_budget, x.player1, x.player2, x.player3, x.player4 })
+                    .ToList();
+
+                List<int> ids = teams.SelectMany(t => new int?[] { t.player1, t.player2, t.player3, t.player4 })
+                    .Where(i => i != null).Select(i => i.Value).Distinct().ToList();
+
+                var managerIds = new HashSet<int>(db.Listed_in.Where(l => l.league_id == leagueId.Value && l.is_manager).Select(l => l.user_id));
+
+                var cards = db.Player.Where(p => ids.Contains(p.user_id)).Select(x => new
                 {
                     x.user_id,
                     x.nickname,
@@ -52,73 +42,31 @@ namespace WebAPI.Controllers
                     x.total_assists,
                     x.total_pen_missed,
                     x.total_goals_recieved,
-                    x.league_manager
-                }).ToList();
-                var pl2 = db.Player.Where(p => p.user_id == item.player2).Select(x => new
-                {
-                    x.user_id,
-                    x.nickname,
-                    x.picture,
-                    x.player_score,
-                    x.games_played,
-                    x.total_wins,
-                    x.total_goals_scored,
-                    x.total_assists,
-                    x.total_pen_missed,
-                    x.total_goals_recieved,
-                    x.league_manager
-                }).ToList();
-                var pl3 = db.Player.Where(p => p.user_id == item.player3).Select(x => new
-                {
-                    x.user_id,
-                    x.nickname,
-                    x.picture,
-                    x.player_score,
-                    x.games_played,
-                    x.total_wins,
-                    x.total_goals_scored,
-                    x.total_assists,
-                    x.total_pen_missed,
-                    x.total_goals_recieved,
-                    x.league_manager
-                }).ToList();
-                var pl4 = db.Player.Where(p => p.user_id == item.player4).Select(x => new
-                {
-                    x.user_id,
-                    x.nickname,
-                    x.picture,
-                    x.player_score,
-                    x.games_played,
-                    x.total_wins,
-                    x.total_goals_scored,
-                    x.total_assists,
-                    x.total_pen_missed,
-                    x.total_goals_recieved,
-                    x.league_manager
-                }).ToList();
-                yield return new
+                    league_manager = managerIds.Contains(x.user_id)
+                }).ToList().ToDictionary(c => c.user_id);
+
+                // Same shape as before: every slot is an array holding the player (or empty).
+                Func<int?, object[]> slot = id => id != null && cards.ContainsKey(id.Value) ? new object[] { cards[id.Value] } : new object[0];
+
+                var result = teams.Select(item => new
                 {
                     item.user_id,
                     item.team_id,
                     item.league_id,
                     item.team_points,
                     item.team_budget,
-                    pl1,
-                    pl2,
-                    pl3,
-                    pl4
-                };
+                    pl1 = slot(item.player1),
+                    pl2 = slot(item.player2),
+                    pl3 = slot(item.player3),
+                    pl4 = slot(item.player4)
+                }).ToList();
+
+                return Request.CreateResponse(HttpStatusCode.OK, result, JsonMediaTypeFormatter.DefaultMediaType);
             }
-        }
-
-        // PUT: api/TeamsInLeague/5
-        public void Put(int id, [FromBody] string value)
-        {
-        }
-
-        // DELETE: api/TeamsInLeague/5
-        public void Delete(int id)
-        {
+            catch (Exception e)
+            {
+                return Failed(e);
+            }
         }
     }
 }

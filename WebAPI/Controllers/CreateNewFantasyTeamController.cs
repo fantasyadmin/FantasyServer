@@ -1,88 +1,55 @@
-﻿using System;
-using System.Collections.Generic;
+using System;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Formatting;
-using System.Web.Http;
 using ClassLibrary2;
-using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using NLog;
 
 namespace WebAPI.Controllers
 {
-    public class CreateNewFantasyTeamController : ApiController
+    public class CreateNewFantasyTeamController : BaseApiController
     {
-        private static Logger logger = LogManager.GetCurrentClassLogger();
-        bgroup89_prod_Entities db = new bgroup89_prod_Entities();
+        private const int StartingBudget = 100;
 
-
-        // POST: api/CreateNewFantasyTeam
-        // recive league_id, user_id. return Fantasy Team
+        // POST: api/CreateNewFantasyTeam  (body: user_id, league_id)
         public HttpResponseMessage Post(JObject teamData)
         {
-            logger.Trace("POST - CreateNewFantasyTeamController");
-            Player player = JsonConvert.DeserializeObject<Player>(teamData.ToString());
-            League league = JsonConvert.DeserializeObject<League>(teamData.ToString());
-
-
             try
             {
-                if (player == null || league == null)
+                int? userId = Int(teamData, "user_id"), leagueId = Int(teamData, "league_id");
+                if (userId == null || leagueId == null)
+                    return Request.CreateResponse(HttpStatusCode.BadRequest, "user_id and league_id are required");
+
+                if (!IsSelf(userId))
+                    return Forbidden();
+
+                if (!db.Player.Any(p => p.user_id == userId.Value))
+                    return Request.CreateResponse(HttpStatusCode.BadRequest, "Player with user id: " + userId + " does not exist");
+
+                if (!db.League.Any(l => l.league_id == leagueId.Value))
+                    return Request.CreateResponse(HttpStatusCode.BadRequest, "League with league id: " + leagueId + " does not exist");
+
+                // Only members of the league get a team there (JoinLeague / Register create the membership).
+                if (!db.Listed_in.Any(l => l.user_id == userId.Value && l.league_id == leagueId.Value))
+                    return Request.CreateResponse(HttpStatusCode.BadRequest, "Player is not a member of this league");
+
+                // One team per player per league: return the existing one instead of creating a duplicate.
+                Fantasy_team fs = db.Fantasy_team.FirstOrDefault(f => f.user_id == userId.Value && f.league_id == leagueId.Value);
+                if (fs == null)
                 {
-                    logger.Error("POST - Empty reference - league: " + league + " | player: " + player);
-                    return Request.CreateResponse(HttpStatusCode.BadRequest, "Failed to convert Data from Json To Object");
+                    fs = new Fantasy_team { user_id = userId.Value, league_id = leagueId.Value, team_budget = StartingBudget, team_points = 0 };
+                    db.Fantasy_team.Add(fs);
+                    db.SaveChanges();
+                    logger.Info("Fantasy team " + fs.team_id + " created for user " + fs.user_id + " in league " + fs.league_id);
                 }
-
-                Player p1 = db.Player.Where(p => p.user_id == player.user_id).FirstOrDefault();
-                logger.Trace("POST - DB connection by - " + player.user_id + " returned - " + p1.user_id);
-                League l1 = db.League.Where(l => l.league_id == league.league_id).FirstOrDefault();
-                logger.Trace("POST - DB connection by - " + league.league_id + " returned - " + l1.league_id);
-
-                if (p1 == null)
-                {
-                    logger.Error("POST - Player " + player.nickname + " does not exist in DB");
-                    return Request.CreateResponse(HttpStatusCode.BadRequest, $"Player with user id: {player.user_id} does not exist");
-                }
-                if (l1 == null)
-                {
-                    logger.Error("POST - League " + league.league_name + " does not exist in DB");
-                    return Request.CreateResponse(HttpStatusCode.BadRequest, $"League with league id: {league.league_id} does not exist");
-                }
-
-                Fantasy_team fs = new Fantasy_team()
-                {
-                    user_id = player.user_id,
-                    league_id = league.league_id,
-                    team_budget = 100,
-                    team_points = 0
-                };
-
-                db.Fantasy_team.Add(fs);
-                logger.Trace("Fantasy team added to DB for user - " + fs.user_id + " in league - " + fs.league_id);
-                db.SaveChanges();
 
                 return Request.CreateResponse(HttpStatusCode.OK, new { fs.user_id, fs.team_id, fs.league_id }, JsonMediaTypeFormatter.DefaultMediaType);
-
             }
             catch (Exception e)
             {
-                logger.Error("Bad Request, could not create team for player: " + player.user_id + " | league: " + league.league_id + "=======> " + e);
-                return Request.CreateResponse(HttpStatusCode.BadRequest, e.Message);
+                return Failed(e);
             }
-
-
-        }
-
-        // PUT: api/CreateNewFantasyTeam/5
-        public void Put(int id, [FromBody] string value)
-        {
-        }
-
-        // DELETE: api/CreateNewFantasyTeam/5
-        public void Delete(int id)
-        {
         }
     }
 }
