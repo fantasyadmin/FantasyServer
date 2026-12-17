@@ -209,8 +209,10 @@
     <Compile Include="Helpers\JsonBodyUnwrapHandler.cs" />
     <Compile Include="Helpers\EmailSender.cs" />
     <Compile Include="Controllers\RegisterController.cs" />
-    <Compile Include="Controllers\JoinLeagueController.cs" />
-    <Compile Include="Controllers\UploadSignatureController.cs" />
+    <Compile Include="Controllers\JoinLeagueController.cs" />
+
+    <Compile Include="Controllers\UploadSignatureController.cs" />
+
     <Compile Include="Helpers\CloudinarySigner.cs" />
 
     <Compile Include="Controllers\AttendanceController.cs" />
@@ -218,6 +220,8 @@
     <Compile Include="Controllers\SplitTeamsController.cs" />
 
     <Compile Include="Helpers\Attendance.cs" />
+    <Compile Include="Helpers\GameStore.cs" />
+    <Compile Include="Controllers\GameControllers.cs" />
     <Compile Include="Controllers\ResetLeagueController.cs" />
     <Compile Include="Controllers\SendEmailController.cs" />
     <Compile Include="Controllers\SmartCalcController.cs" />

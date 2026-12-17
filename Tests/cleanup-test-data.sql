@@ -1,4 +1,4 @@
--- Removes everything the e2e scripts create (accounts e2e_*@test.local and leagues only they belong to). Safe to re-run.
+﻿-- Removes everything the e2e scripts create (accounts e2e_*@test.local and leagues only they belong to). Safe to re-run.
 SET XACT_ABORT ON;
 BEGIN TRAN;
 DECLARE @u TABLE (id int PRIMARY KEY);
@@ -14,6 +14,12 @@ BEGIN
     DELETE FROM Match_team WHERE user_id IN (SELECT id FROM @u) OR match_id IN (SELECT match_id FROM Match WHERE league_id IN (SELECT id FROM @l));
     DELETE FROM Match_attendance WHERE user_id IN (SELECT id FROM @u) OR match_id IN (SELECT match_id FROM Match WHERE league_id IN (SELECT id FROM @l));
     DELETE FROM Match_split WHERE match_id IN (SELECT match_id FROM Match WHERE league_id IN (SELECT id FROM @l));
+END
+IF OBJECT_ID('Game') IS NOT NULL
+BEGIN
+    DELETE FROM Game_event WHERE game_id IN (SELECT game_id FROM Game WHERE league_id IN (SELECT id FROM @l));
+    DELETE FROM Game WHERE league_id IN (SELECT id FROM @l);
+    DELETE FROM Match_scorekeeper WHERE user_id IN (SELECT id FROM @u) OR match_id IN (SELECT match_id FROM Match WHERE league_id IN (SELECT id FROM @l));
 END
 DELETE FROM Active_in WHERE user_id IN (SELECT id FROM @u) OR league_id IN (SELECT id FROM @l);
 DELETE FROM Match WHERE league_id IN (SELECT id FROM @l);

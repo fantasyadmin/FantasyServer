@@ -41,6 +41,9 @@ namespace WebAPI.Helpers
             if (l1 == null || fs == null)
                 return ServiceResult.Fail(HttpStatusCode.NotFound, "User profile is incomplete (no player, league or fantasy team)");
 
+            var positions = GameStore.PositionsForLeague(db, l1.league_id);
+            var mine = GameStore.GetPlayerExtra(db, userId);
+            int defaultMinutes = db.Database.SqlQuery<int>("select default_game_minutes from dbo.League where league_id=@p0", l1.league_id).FirstOrDefault();
             var usres_in_league = db.Listed_in
                 .Join(db.Fantasy_team, f => f.user_id, p => p.user_id, (f, p) => new { Listed_in = f, Fantasy_team = p })
                 .Where(fp => fp.Listed_in.league_id == l1.league_id && fp.Fantasy_team.league_id == l1.league_id)
@@ -59,6 +62,13 @@ namespace WebAPI.Helpers
                     league_manager = x.Listed_in.is_manager,
                     x.Fantasy_team.team_id,
                     x.Fantasy_team.team_points
+                }).ToList()
+                .Select(x => new
+                {
+                    x.user_id, x.nickname, x.player_score, x.picture, x.total_assists, x.total_goals_recieved, x.total_goals_scored,
+                    x.total_pen_missed, x.total_wins, x.games_played, x.league_manager, x.team_id, x.team_points,
+                    main_position = positions.ContainsKey(x.user_id) ? positions[x.user_id].main_position : null,
+                    positions = positions.ContainsKey(x.user_id) ? GameStore.SplitPositions(positions[x.user_id].preferred_positions) : new string[0]
                 }).ToList();
 
             var leagueIds = memberships.Select(m => m.league_id).ToList();
@@ -71,6 +81,11 @@ namespace WebAPI.Helpers
                 token = JwtToken.Create(p1.user_id),
                 p1.nickname,
                 p1.picture,
+                positions = mine == null ? new string[0] : GameStore.SplitPositions(mine.preferred_positions),
+                main_position = mine == null ? null : mine.main_position,
+                onboarded = mine != null && mine.onboarded_at != null,
+                onboarding_step = mine == null ? 0 : (int)mine.onboarding_step,
+                default_game_minutes = defaultMinutes,
                 league_manager = ls1.is_manager,   // manager of THIS league
                 p1.player_score,
                 p1.total_assists,

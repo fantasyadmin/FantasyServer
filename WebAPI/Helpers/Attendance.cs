@@ -175,10 +175,13 @@ WHEN NOT MATCHED THEN INSERT(match_id,user_id,status,updated_at) VALUES(@p0,@p1,
             var att = Attendance(db, m.match_id).ToDictionary(a => a.user_id);
             var split = GetSplit(db, m.match_id);
             var teams = GetTeams(db, m.match_id);
+            var pos = GameStore.PositionsForLeague(db, m.league_id);
 
             var list = members.Select(x => new
             {
                 x.user_id, x.nickname, x.player_score, x.picture,
+                main_position = pos.ContainsKey(x.user_id) ? pos[x.user_id].main_position : null,
+                positions = pos.ContainsKey(x.user_id) ? GameStore.SplitPositions(pos[x.user_id].preferred_positions) : new string[0],
                 status = att.ContainsKey(x.user_id) ? att[x.user_id].status : "none",
                 team_no = (int?)(teams.Any(t => t.user_id == x.user_id) && (viewerIsManager || (split != null && split.published)) ? teams.First(t => t.user_id == x.user_id).team_no : (int?)null)
             }).OrderBy(x => x.status == "yes" ? 0 : x.status == "none" ? 1 : 2).ThenBy(x => x.nickname).ToList();
