@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 const BASE = process.env.SIM_BASE || 'http://localhost:50123/api';
 const PW = 'Demo1234!';
 const L = 1007;
-const sql = (q) => execFileSync('sqlcmd', ['-S', 'localhost\\SQLEXPRESS', '-d', 'bgroup89_local', '-E', '-C', '-b', '-h', '-1', '-W', '-Q', `set nocount on; ${q}`], { encoding: 'utf8' }).trim();
+const sql = (q) => execFileSync('sqlcmd', ['-S', 'localhost\\SQLEXPRESS', '-d', 'bgroup89_local', '-E', '-C', '-I', '-b', '-h', '-1', '-W', '-Q', `set nocount on; ${q}`], { encoding: 'utf8' }).trim();
 
 const results = [];
 const ok = (name, cond, detail = '') => { results.push({ ok: !!cond, name }); console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '   ' + detail}`); return !!cond; };

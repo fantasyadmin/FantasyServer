@@ -9,6 +9,10 @@ function J($r){ $r.Body | ConvertFrom-Json }
 function Check($n,$c,$x=''){ if($c){$script:pass++;"PASS  $n"}else{$script:fail++;"FAIL  $n   $x"} }
 function LoginId($uid){ $e=Sql "select email from [User] where user_id=$uid"; $r=Api 'LogIn/5' @{email=$e;password='Demo1234!'}; (J $r) }
 $L=1007
+# the test changes positions and onboarding of demo players: remember them and put them back at the end
+function SqlRows($q){ $c=New-Object Data.SqlClient.SqlConnection "Server=localhost\SQLEXPRESS;Database=bgroup89_local;Integrated Security=true;TrustServerCertificate=true"; $c.Open(); $a=New-Object Data.SqlClient.SqlDataAdapter($q,$c); $t=New-Object Data.DataTable; [void]$a.Fill($t); $c.Close(); ,$t }
+$saved=SqlRows "select user_id, preferred_positions, main_position, onboarding_step, convert(varchar(33), onboarded_at, 126) onboarded_at from Player where user_id in (select user_id from Listed_in where league_id=$L)"
+function Lit($v){ if($v -is [DBNull] -or $null -eq $v){ 'null' } else { "'" + ([string]$v).Replace("'","''") + "'" } }
 $mgr=(Api 'LogIn/5' @{email='demo.alon@test.local';password='Demo1234!'}) | % { J $_ }
 
 # ---------- positions + onboarding ----------
@@ -151,6 +155,6 @@ $r=Api 'GameStart' @{match_id=$mid;team_a=1;team_b=2;duration_min=10} $eve; Chec
 Api 'GameControl' @{game_id=(J $r).game.game_id;action='finish'} $eve | Out-Null
 
 # ---------- cleanup ----------
-Sql "update Player set preferred_positions=null, main_position=null where user_id in ($($gks -join ','))" | Out-Null
+foreach($p in $saved.Rows){ Sql "update Player set preferred_positions=$(Lit $p.preferred_positions), main_position=$(Lit $p.main_position), onboarding_step=$($p.onboarding_step), onboarded_at=$(Lit $p.onboarded_at) where user_id=$($p.user_id)" | Out-Null }
 Sql "delete from Game_event where game_id in (select game_id from Game where match_id=$mid); delete from Game where match_id=$mid; delete from Match_scorekeeper where match_id=$mid; delete from Match_team where match_id=$mid; delete from Match_split where match_id=$mid; delete from Match_attendance where match_id=$mid; delete from Active_in where match_id=$mid; delete from Match where match_id=$mid" | Out-Null
 "`nRESULT: $script:pass passed, $script:fail failed"

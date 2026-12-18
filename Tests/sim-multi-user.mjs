@@ -8,7 +8,7 @@ const BASE = process.env.SIM_BASE || 'http://localhost:50123/api';
 const PW = 'Demo1234!';
 const L = 1007;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const sql = (q) => execFileSync('sqlcmd', ['-S', 'localhost\\SQLEXPRESS', '-d', 'bgroup89_local', '-E', '-C', '-h', '-1', '-W', '-Q', `set nocount on; ${q}`], { encoding: 'utf8' }).trim();
+const sql = (q) => execFileSync('sqlcmd', ['-S', 'localhost\\SQLEXPRESS', '-d', 'bgroup89_local', '-E', '-C', '-I', '-b', '-h', '-1', '-W', '-Q', `set nocount on; ${q}`], { encoding: 'utf8' }).trim();
 
 const lat = {};            // endpoint -> [ms]
 const results = [];        // { ok, name, detail }
@@ -46,6 +46,13 @@ for (let round = 0; round < 3; round++) {
   if (round === 2) rs.forEach((r, i) => users.push({ email: EMAILS[i], ...r.json }));
 }
 const mgr = users[0];
+// the run approves real results (S8), which moves stats, prices and fantasy points: snapshot them and put them back at the end
+const STAT_COLS = 'games_played,total_goals_scored,total_assists,total_goals_recieved,total_wins,total_pen_missed,player_score';
+const TEAM_COLS = 'team_points,team_budget,player1,player2,player3,player4';
+const snap = (q) => sql(q).split(/\r?\n/).map((s) => s.trim()).filter(Boolean).map((s) => s.split('|'));   // one short line per row (sqlcmd cuts long values)
+const snapPlayers = snap(`select concat_ws('|', user_id, ${STAT_COLS}) from Player where user_id in (select user_id from Listed_in where league_id=${L})`);
+const snapTeams = snap(`select concat_ws('|', team_id, ${TEAM_COLS.split(',').map((c) => `isnull(cast(${c} as varchar), 'null')`).join(', ')}) from Fantasy_team where league_id=${L}`);
+const savedPositions = Object.fromEntries(sql(`select cast(user_id as varchar)+'|'+isnull(preferred_positions,'')+'|'+isnull(main_position,'')+'|'+cast(onboarding_step as varchar)+'|'+isnull(convert(varchar(33), onboarded_at, 126),'') from Player where user_id in (${users.map((u) => u.user_id).join(',')})`).split(/\r?\n/).filter(Boolean).map((l) => { const [id, pos, main, step, at] = l.trim().split('|'); return [id, { pos, main, step, at }]; }));
 note('login latency', `p50 ${pct(lat['LogIn'], 0.5).toFixed(0)}ms, p95 ${pct(lat['LogIn'], 0.95).toFixed(0)}ms (PBKDF2 is intentionally slow)`);
 const bad = [];
 for (let i = 0; i < 8; i++) bad.push((await api('LogIn/5', { email: 'ghost.nobody@test.local', password: 'x' + i })).status);
@@ -60,7 +67,8 @@ ok('SQL injection in login rejected without 5xx', inj.status >= 400 && inj.statu
 // ---------------------------------------------------------------- matchday
 section('S2  Attendance race (11 devices answer, flip and double-tap)');
 const d = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
-for (const old of sql(`select match_id from Match where league_id=${L} and match_date='${d}' and match_time='22:30:00'`).split(/\s+/).filter(Boolean)) wipeMatch(old);
+// leftovers of earlier (also crashed) runs carry the sim's signature: 22:30 at this exact spot
+for (const old of sql(`select match_id from Match where league_id=${L} and match_time='22:30:00' and lat=32.08 and lng=34.78`).split(/\s+/).filter(Boolean)) wipeMatch(old);
 await api('Match', { league_id: L, match_date: d, match_time: '22:30:00', team_color1: 'blue', team_color2: 'red', lat: 32.08, lng: 34.78 }, mgr.token);
 const MID = Number(sql(`select top 1 match_id from Match where league_id=${L} and match_date='${d}' and match_time='22:30:00' order by match_id desc`));
 ok('match created', MID > 0, `${MID}`);
@@ -274,7 +282,9 @@ note('goals written to Active_in', `${goalsDb}`);
 const decide = await api('SmartCalc', { user_id: yesIds[0], match_id: MID, apporval_status: 1 }, mgr.token);
 note('manager approves one player', `${decide.status} ${decide.text.slice(0, 80)}`);
 ok('manager approval works on the live-game rows', decide.status === 200, `${decide.status} ${decide.text.slice(0, 100)}`);
-const decideP = await api('SmartCalc', { user_id: yesIds[1], match_id: MID, apporval_status: 1 }, spectators[0].token);
+// the spectators can include the manager (when he is not a scorekeeper this run): ask a player who is not
+const notMgr = users.find((u) => u.user_id !== mgr.user_id);
+const decideP = await api('SmartCalc', { user_id: yesIds[1], match_id: MID, apporval_status: 1 }, notMgr.token);
 ok('a player cannot approve results', decideP.status === 403, `${decideP.status}`);
 
 section('S9  Positions and onboarding from 11 devices at once');
@@ -305,8 +315,11 @@ ok('unknown game id -> 4xx', crossG.status >= 400 && crossG.status < 500, `${cro
 // ---------------------------------------------------------------- cleanup + report
 section('Cleanup');
 sql(`delete from Game_event where game_id in (select game_id from Game where match_id=${MID}); delete from Game where match_id=${MID}; delete from Match_scorekeeper where match_id=${MID}; delete from Active_in where match_id=${MID}; delete from Match_team where match_id=${MID}; delete from Match_attendance where match_id=${MID}; delete from Match_split where match_id=${MID}; delete from Match where match_id=${MID}`);
-sql(`update Player set preferred_positions=null, main_position=null where user_id in (${users.map((u) => u.user_id).join(',')})`);
-console.log('match and its data removed');
+// put back the positions the demo players had before the run (the demo relies on them, e.g. the goalkeeper)
+for (const [uid, p] of Object.entries(savedPositions)) sql(`update Player set preferred_positions=${p.pos ? `'${p.pos}'` : 'null'}, main_position=${p.main ? `'${p.main}'` : 'null'}, onboarding_step=${p.step}, onboarded_at=${p.at ? `'${p.at}'` : 'null'} where user_id=${uid}`);
+for (const [id, ...v] of snapPlayers) sql(`update Player set ${STAT_COLS.split(',').map((c, i) => `${c}=${v[i]}`).join(',')} where user_id=${id}`);
+for (const [id, ...v] of snapTeams) sql(`update Fantasy_team set ${TEAM_COLS.split(',').map((c, i) => `${c}=${v[i]}`).join(',')} where team_id=${id}`);
+console.log('match and its data removed; demo stats, prices and fantasy teams restored');
 
 section('Latency per endpoint (ms)');
 for (const [ep, a] of Object.entries(lat).sort()) console.log(`${ep.padEnd(14)} n=${String(a.length).padStart(3)}  p50=${pct(a, 0.5).toFixed(0).padStart(5)}  p95=${pct(a, 0.95).toFixed(0).padStart(5)}  max=${Math.max(...a).toFixed(0).padStart(5)}`);

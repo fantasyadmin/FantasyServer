@@ -186,7 +186,7 @@ Check 'Me lists both leagues, player in 1007 is not manager' (@($mj.leagues).Cou
 $tm=Sql "select count(*) from Fantasy_team where user_id=$uM"
 Check 'Joiner got a separate fantasy team per league' ($tm -eq 2) "$tm"
 Sql "delete from Fantasy_team where user_id=$uM; delete from Listed_in where user_id=$uM; delete from Player where user_id=$uM; delete from [User] where user_id=$uM" | Out-Null
-sqlcmd -S "localhost\SQLEXPRESS" -d bgroup89_local -E -b -i (Join-Path $PSScriptRoot "cleanup-test-data.sql") | Out-Null
+sqlcmd -S "localhost\SQLEXPRESS" -d bgroup89_local -E -I -b -i (Join-Path $PSScriptRoot "cleanup-test-data.sql") | Out-Null
 Check 'Test data cleaned up' ((Sql "select count(*) from [User] where email like 'e2e[_]%'") -eq 0)
 "`nRESULT: $script:pass passed, $script:fail failed"
 
