@@ -43,6 +43,7 @@ namespace WebAPI.Controllers
 
                 u1.password = PasswordHasher.Hash(newPassword);
                 db.SaveChanges();
+                PasswordResetStore.Clear(db, u1.user_id);   // a temporary password still waiting must not work any more
 
                 return Request.CreateResponse(HttpStatusCode.OK, "Password changed");
             }

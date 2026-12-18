@@ -33,7 +33,17 @@ namespace WebAPI.Controllers
                 // Look the user up by email only, then verify the salted hash.
                 User u1 = db.User.FirstOrDefault(u => u.email == email);
 
-                if (u1 == null || !PasswordHasher.Verify(password, u1.password))
+                bool ok = u1 != null && PasswordHasher.Verify(password, u1.password);
+                string pending = null;
+                if (u1 != null && !ok)
+                {
+                    // A temporary password from "forgot password" waits on the side until it is used.
+                    pending = PasswordResetStore.Pending(db, u1.user_id);
+                    ok = pending != null && PasswordHasher.Verify(password, pending);
+                }
+                bool usedTemporary = ok && pending != null;
+
+                if (!ok)
                 {
                     LoginThrottle.Failed(email);
                     logger.Info("POST - failed login for " + email);
@@ -42,9 +52,16 @@ namespace WebAPI.Controllers
 
                 LoginThrottle.Succeeded(email);
 
-                // Silently upgrade legacy (unsalted SHA256) hashes to PBKDF2.
-                if (PasswordHasher.NeedsRehash(u1.password))
+                if (usedTemporary)
                 {
+                    // The owner of the mailbox proved it: the temporary password becomes the password.
+                    u1.password = pending;
+                    db.SaveChanges();
+                    PasswordResetStore.Clear(db, u1.user_id);
+                }
+                else if (PasswordHasher.NeedsRehash(u1.password))
+                {
+                    // Silently upgrade legacy (unsalted SHA256) hashes to PBKDF2.
                     u1.password = PasswordHasher.Hash(password);
                     db.SaveChanges();
                 }

@@ -24,6 +24,11 @@ namespace WebAPI.Controllers
                 if (email.Length == 0 || email.Length > 50 || !email.Contains("@"))
                     return Request.CreateResponse(HttpStatusCode.BadRequest, "A valid email is required");
 
+                // Each request sends an email: cap it per address and per caller.
+                if (!RateLimit.TryHit("code-ip:" + RateLimit.ClientIp(Request), 30, TimeSpan.FromHours(1)) ||
+                    !RateLimit.TryHit("code:" + email, 5, TimeSpan.FromHours(1)))
+                    return Request.CreateResponse((HttpStatusCode)429, "Too many emails were sent to this address. Try again in an hour.");
+
                 // Tell the user now, not after they typed the code.
                 if (db.User.Any(u => u.email == email))
                     return Request.CreateResponse(HttpStatusCode.BadRequest, "Email already exist");

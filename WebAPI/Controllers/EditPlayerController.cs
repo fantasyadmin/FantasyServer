@@ -18,6 +18,7 @@ namespace WebAPI.Controllers
             try
             {
                 int? userId = Int(userData, "user_id");
+                if (userId != null && !SharesLeagueWith(userId.Value)) return Forbidden();
                 Player p = userId == null ? null : db.Player.FirstOrDefault(a => a.user_id == userId.Value);
                 if (p == null)
                     return Request.CreateResponse(HttpStatusCode.NotFound, "Player not found");
